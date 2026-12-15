@@ -103,3 +103,72 @@ export async function createAgendaEvent(projectId: string, event: { title: strin
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
   return supabase.from('agenda_events').insert({ project_id: projectId, ...event }).select('id, title, client, event_date, event_time, duration, event_type, location, status').single()
 }
+
+export type UserSettingsData = {
+  businessName: string
+  ownerName: string
+  email: string
+  phone: string
+  currency: string
+  timezone: string
+  weekStartsOn: string
+  reminders: boolean
+}
+
+export async function getUserSettings(userId: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('user_settings').select('settings').eq('user_id', userId).maybeSingle()
+}
+
+export async function saveUserSettings(userId: string, settings: UserSettingsData) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('user_settings').upsert(
+    { user_id: userId, settings, updated_at: new Date().toISOString() },
+    { onConflict: 'user_id' },
+  ).select('settings').single()
+}
+
+export async function resetPasswordForEmail(email: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.auth.resetPasswordForEmail(email)
+}
+
+export async function createSaleTransaction(projectId: string, transaction: {
+  title: string
+  client: string
+  product_id: string
+  quantity: number
+  category: string
+  transaction_date: string
+  amount: number
+  account: string
+}) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.rpc('create_sale_transaction', {
+    target_project_id: projectId,
+    p_title: transaction.title,
+    p_client: transaction.client,
+    p_product_id: transaction.product_id,
+    p_quantity: transaction.quantity,
+    p_category: transaction.category,
+    p_transaction_date: transaction.transaction_date,
+    p_amount: transaction.amount,
+    p_account: transaction.account,
+  })
+}
+
+export async function deleteSaleTransaction(id: number | string) {
+  if (!supabase) return { error: new Error('Supabase no está configurado') }
+  return supabase.rpc('delete_sale_transaction', { target_transaction_id: id })
+}
+
+export async function migrateLocalData(projectId: string, payload: {
+  products: Array<{ id: string; name: string; sku: string; price: number }>
+  entries: Array<{ id: string | number; productId: string; quantity: number; date: string }>
+  exits: Array<{ id: string | number; productId: string; quantity: number; date: string }>
+  transactions: Array<{ id: string | number; title: string; client: string; productId?: string | null; quantity: number; category: string; date: string; amount: number; type: 'income' | 'expense'; account: string }>
+  agenda: Array<{ id: string | number; title: string; client: string; date: string; time: string; duration: string; type: 'reunion' | 'tarea' | 'recordatorio'; location: string; status: 'confirmada' | 'pendiente' }>
+}) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.rpc('migrate_local_data', { target_project_id: projectId, p_payload: payload })
+}

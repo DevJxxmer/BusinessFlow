@@ -91,12 +91,29 @@ create table if not exists public.agenda_events (
   created_at timestamptz not null default now()
 );
 
+create table if not exists public.user_settings (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  settings jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
 alter table public.projects enable row level security;
 alter table public.project_members enable row level security;
 alter table public.products enable row level security;
 alter table public.inventory_movements enable row level security;
 alter table public.financial_transactions enable row level security;
 alter table public.agenda_events enable row level security;
+alter table public.user_settings enable row level security;
+
+drop policy if exists "users can read own settings" on public.user_settings;
+drop policy if exists "users can insert own settings" on public.user_settings;
+drop policy if exists "users can update own settings" on public.user_settings;
+drop policy if exists "users can delete own settings" on public.user_settings;
+
+create policy "users can read own settings" on public.user_settings for select using (user_id = auth.uid());
+create policy "users can insert own settings" on public.user_settings for insert with check (user_id = auth.uid());
+create policy "users can update own settings" on public.user_settings for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "users can delete own settings" on public.user_settings for delete using (user_id = auth.uid());
 
 create or replace function public.is_project_member(target_project_id uuid)
 returns boolean
@@ -173,3 +190,206 @@ create policy "admins can delete agenda" on public.agenda_events for delete usin
 -- Allow project owners/admins to manage memberships (add/remove others)
 drop policy if exists "admins can manage memberships" on public.project_members;
 create policy "admins can manage memberships" on public.project_members for all using (public.is_project_admin(project_id)) with check (public.is_project_admin(project_id));
+
+-- Link an income sale to its inventory exit so deleting or reversing a sale is atomic.
+alter table public.financial_transactions
+  add column if not exists inventory_movement_id uuid references public.inventory_movements(id) on delete set null;
+
+create or replace function public.create_sale_transaction(
+  target_project_id uuid,
+  p_title text,
+  p_client text,
+  p_product_id uuid,
+  p_quantity integer,
+  p_category text,
+  p_transaction_date date,
+  p_amount numeric,
+  p_account text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_available integer;
+  v_movement public.inventory_movements;
+  v_transaction public.financial_transactions;
+begin
+  if not public.is_project_member(target_project_id) then
+    raise exception 'No tienes acceso a este proyecto';
+  end if;
+  if p_quantity <= 0 then raise exception 'La cantidad debe ser mayor que cero'; end if;
+  if p_amount < 0 then raise exception 'El importe no puede ser negativo'; end if;
+
+  select coalesce((select sum(quantity) from public.inventory_movements where project_id = target_project_id and product_id = p_product_id and movement_type = 'entry'), 0)
+       - coalesce((select sum(quantity) from public.inventory_movements where project_id = target_project_id and product_id = p_product_id and movement_type = 'exit'), 0)
+  into v_available;
+
+  if v_available < p_quantity then raise exception 'Stock insuficiente. Disponible: % unidades.', v_available; end if;
+
+  insert into public.inventory_movements(project_id, product_id, movement_type, quantity, movement_date)
+  values (target_project_id, p_product_id, 'exit', p_quantity, p_transaction_date)
+  returning * into v_movement;
+
+  begin
+    insert into public.financial_transactions(
+      project_id, product_id, title, client, quantity, category,
+      transaction_type, account, amount, transaction_date, inventory_movement_id
+    ) values (
+      target_project_id, p_product_id, p_title, p_client, p_quantity, p_category,
+      'income', p_account, p_amount, p_transaction_date, v_movement.id
+    ) returning * into v_transaction;
+  exception when others then
+    delete from public.inventory_movements where id = v_movement.id;
+    raise;
+  end;
+
+  return jsonb_build_object(
+    'transaction', jsonb_build_object(
+      'id', v_transaction.id, 'title', v_transaction.title, 'client', v_transaction.client,
+      'productId', v_transaction.product_id, 'quantity', v_transaction.quantity,
+      'category', v_transaction.category, 'date', v_transaction.transaction_date,
+      'amount', v_transaction.amount, 'account', v_transaction.account
+    ),
+    'movement', jsonb_build_object(
+      'id', v_movement.id, 'productId', v_movement.product_id,
+      'quantity', v_movement.quantity, 'date', v_movement.movement_date
+    )
+  );
+end;
+$$;
+
+revoke all on function public.create_sale_transaction(uuid,text,text,uuid,integer,text,date,numeric,text) from public;
+grant execute on function public.create_sale_transaction(uuid,text,text,uuid,integer,text,date,numeric,text) to authenticated;
+
+create or replace function public.delete_sale_transaction(target_transaction_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_transaction public.financial_transactions;
+begin
+  select * into v_transaction from public.financial_transactions where id = target_transaction_id;
+  if v_transaction.id is null then raise exception 'Operación no encontrada'; end if;
+  if not public.is_project_member(v_transaction.project_id) then raise exception 'No tienes acceso a este proyecto'; end if;
+  if v_transaction.transaction_type <> 'income' then raise exception 'Esta operación no es una venta'; end if;
+
+  if v_transaction.inventory_movement_id is not null then
+    delete from public.inventory_movements where id = v_transaction.inventory_movement_id;
+  end if;
+  delete from public.financial_transactions where id = v_transaction.id;
+end;
+$$;
+
+revoke all on function public.delete_sale_transaction(uuid) from public;
+grant execute on function public.delete_sale_transaction(uuid) to authenticated;
+
+create or replace function public.migrate_local_data(target_project_id uuid, p_payload jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_product jsonb;
+  v_entry jsonb;
+  v_exit jsonb;
+  v_transaction jsonb;
+  v_event jsonb;
+  v_local_product_id text;
+  v_product_id uuid;
+  v_created_products integer := 0;
+  v_created_entries integer := 0;
+  v_created_exits integer := 0;
+  v_created_transactions integer := 0;
+  v_created_events integer := 0;
+begin
+  if not public.is_project_member(target_project_id) then raise exception 'No tienes acceso a este proyecto'; end if;
+
+  for v_product in select * from jsonb_array_elements(coalesce(p_payload->'products', '[]'::jsonb)) loop
+    select id into v_product_id
+    from public.products
+    where project_id = target_project_id and lower(code) = lower(trim(v_product->>'sku'))
+    limit 1;
+
+    if v_product_id is null then
+      insert into public.products(project_id, code, name, sale_price)
+      values (target_project_id, trim(v_product->>'sku'), trim(v_product->>'name'), greatest((v_product->>'price')::numeric, 0.01))
+      returning id into v_product_id;
+      v_created_products := v_created_products + 1;
+    else
+      update public.products set name = trim(v_product->>'name'), sale_price = greatest((v_product->>'price')::numeric, 0.01), active = true where id = v_product_id;
+    end if;
+
+    v_local_product_id := v_product->>'id';
+    if v_local_product_id is not null then
+      create temporary table if not exists _businessflow_migration_map(local_id text primary key, remote_id uuid not null) on commit drop;
+      insert into _businessflow_migration_map(local_id, remote_id) values(v_local_product_id, v_product_id)
+      on conflict(local_id) do update set remote_id = excluded.remote_id;
+    end if;
+  end loop;
+
+  for v_entry in select * from jsonb_array_elements(coalesce(p_payload->'entries', '[]'::jsonb)) loop
+    select remote_id into v_product_id from _businessflow_migration_map where local_id = v_entry->>'productId' limit 1;
+    if v_product_id is not null then
+      insert into public.inventory_movements(project_id, product_id, movement_type, quantity, movement_date)
+      values (target_project_id, v_product_id, 'entry', greatest((v_entry->>'quantity')::integer, 1), (v_entry->>'date')::date);
+      v_created_entries := v_created_entries + 1;
+    end if;
+  end loop;
+
+  for v_exit in select * from jsonb_array_elements(coalesce(p_payload->'exits', '[]'::jsonb)) loop
+    select remote_id into v_product_id from _businessflow_migration_map where local_id = v_exit->>'productId' limit 1;
+    if v_product_id is not null then
+      insert into public.inventory_movements(project_id, product_id, movement_type, quantity, movement_date)
+      values (target_project_id, v_product_id, 'exit', greatest((v_exit->>'quantity')::integer, 1), (v_exit->>'date')::date);
+      v_created_exits := v_created_exits + 1;
+    end if;
+  end loop;
+
+  for v_transaction in select * from jsonb_array_elements(coalesce(p_payload->'transactions', '[]'::jsonb)) loop
+    v_local_product_id := v_transaction->>'productId';
+    select remote_id into v_product_id from _businessflow_migration_map where local_id = v_local_product_id limit 1;
+    insert into public.financial_transactions(
+      project_id, product_id, title, client, quantity, category,
+      transaction_type, account, amount, transaction_date
+    ) values (
+      target_project_id,
+      case when v_transaction->>'type' = 'income' then v_product_id else null end,
+      coalesce(nullif(trim(v_transaction->>'title'), ''), 'Operación importada'),
+      coalesce(nullif(trim(v_transaction->>'client'), ''), 'Sin proveedor'),
+      greatest((v_transaction->>'quantity')::integer, 1),
+      coalesce(nullif(trim(v_transaction->>'category'), ''), 'Gastos'),
+      (v_transaction->>'type')::text,
+      coalesce(nullif(trim(v_transaction->>'account'), ''), 'Cuenta principal'),
+      greatest((v_transaction->>'amount')::numeric, 0),
+      (v_transaction->>'date')::date
+    );
+    v_created_transactions := v_created_transactions + 1;
+  end loop;
+
+  for v_event in select * from jsonb_array_elements(coalesce(p_payload->'agenda', '[]'::jsonb)) loop
+    insert into public.agenda_events(project_id, title, client, event_type, event_date, event_time, duration, location, status)
+    values (
+      target_project_id, coalesce(trim(v_event->>'title'), 'Actividad importada'),
+      coalesce(trim(v_event->>'client'), ''), coalesce(v_event->>'type', 'recordatorio'),
+      (v_event->>'date')::date, (v_event->>'time')::time,
+      coalesce(v_event->>'duration', '30 min'), coalesce(v_event->>'location', ''),
+      coalesce(v_event->>'status', 'pendiente')
+    );
+    v_created_events := v_created_events + 1;
+  end loop;
+
+  return jsonb_build_object(
+    'products', v_created_products, 'entries', v_created_entries,
+    'exits', v_created_exits, 'transactions', v_created_transactions,
+    'agenda', v_created_events
+  );
+end;
+$$;
+
+revoke all on function public.migrate_local_data(uuid,jsonb) from public;
+grant execute on function public.migrate_local_data(uuid,jsonb) to authenticated;
