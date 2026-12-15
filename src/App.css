@@ -558,3 +558,18 @@ th{color:#7d9cc4}
 .type-pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:3px 10px;font-size:10px;font-weight:700;white-space:nowrap}
 .type-pill.income{background:rgba(34,197,94,.14);color:#4ade80}
 .type-pill.expense{background:rgba(239,68,68,.14);color:#f87171}
+
+/* Ventana de elección de movimiento de inventario: fija al viewport (portal al
+   body) para que no se desplace con el scroll de la lista de productos. */
+.movement-choice-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.movement-choice-option{display:flex;align-items:center;gap:12px;text-align:left;padding:16px;border-radius:10px;border:1px solid rgba(147,197,253,.28);background:rgba(147,197,253,.08);color:#eaf3ff;cursor:pointer;transition:border-color .2s ease,background .2s ease}
+.movement-choice-option span{display:flex;flex-direction:column;gap:3px}
+.movement-choice-option strong{font-size:13px}
+.movement-choice-option small{font-size:10px;color:#9db9dd}
+.movement-choice-option.entry{color:#4ade80}
+.movement-choice-option.entry strong{color:#eaf3ff}
+.movement-choice-option.entry:hover,.movement-choice-option.entry:focus-visible{border-color:rgba(74,222,128,.65);background:rgba(74,222,128,.12)}
+.movement-choice-option.exit{color:#f87171}
+.movement-choice-option.exit strong{color:#eaf3ff}
+.movement-choice-option.exit:hover,.movement-choice-option.exit:focus-visible{border-color:rgba(248,113,113,.65);background:rgba(248,113,113,.12)}
+@media (max-width:480px){.movement-choice-options{grid-template-columns:1fr}}
