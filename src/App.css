@@ -573,3 +573,93 @@ th{color:#7d9cc4}
 .movement-choice-option.exit strong{color:#eaf3ff}
 .movement-choice-option.exit:hover,.movement-choice-option.exit:focus-visible{border-color:rgba(248,113,113,.65);background:rgba(248,113,113,.12)}
 @media (max-width:480px){.movement-choice-options{grid-template-columns:1fr}}
+
+/* ===== Pulido para teléfonos móviles =====
+   Objetivos: modales siempre accesibles (scroll interno + botones fijos),
+   tabla de Finanzas como tarjetas, sin zoom de iOS al enfocar inputs,
+   targets táctiles cómodos y safe-areas de iPhone respetadas. */
+
+/* Inputs nativos (select, date, checkbox) en versión oscura */
+:root{color-scheme:dark}
+
+/* Input de fecha de la Agenda: sin estilos previos, se integra al tema */
+.agenda-date-input{height:37px;border:1px solid rgba(147,197,253,.22);border-radius:8px;background:rgba(10,25,56,.6);color:#eaf3ff;padding:0 12px;font-size:12px;outline:0}
+.agenda-date-input:focus{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.20)}
+
+@media (max-width:640px){
+  /* Altura real del viewport en navegadores móviles (con fallback) */
+  .app-shell,.public-screen{min-height:100vh;min-height:100dvh}
+
+  /* Modales: ancho completo, nunca más altos que la pantalla, scroll interno */
+  .modal-backdrop{place-items:end center;padding:12px;padding-left:max(12px,env(safe-area-inset-left));padding-right:max(12px,env(safe-area-inset-right));padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .modal{width:100%;max-height:calc(100vh - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px 16px 20px}
+  .modal-heading h2{font-size:17px}
+  /* Barra de acciones fija al fondo del modal mientras el contenido se desplaza */
+  .modal-actions{position:sticky;bottom:-20px;margin:14px -16px -20px;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(10,28,66,0),#0a1c42 45%);justify-content:stretch;gap:10px}
+  .modal-actions .cancel-button,.modal-actions .primary-button{flex:1;justify-content:center;padding:12px 10px}
+  .modal-actions .primary-button{flex:1.4}
+
+  /* Evita el zoom automático de iOS al enfocar (requiere ≥16px) */
+  .modal input,.modal select,.settings-form-grid input,.settings-form-grid select,
+  .search-field input,.input-with-icon input,.new-project-form input,.agenda-date-input{font-size:16px}
+
+  /* Acciones principales a ancho completo */
+  .welcome-row{align-items:stretch}
+  .welcome-row .primary-button{width:100%;justify-content:center;padding:13px 17px}
+
+  /* Targets táctiles más cómodos */
+  .delete-product-button{width:32px;height:32px}
+
+  /* Tablas simples de inventario: sin ancho mínimo forzado */
+  .inventory-table-panel table{min-width:0}
+  .inventory-table-panel td,.inventory-table-panel th{white-space:normal;padding:11px 8px}
+  .cashflow-table{min-width:0}
+  .cashflow-table td,.cashflow-table th{padding:8px 6px}
+
+  /* Encabezado de proyecto sin desbordes */
+  .project-heading-row{flex-wrap:wrap}
+
+  /* Tooltip del gráfico siempre visible aunque toque un borde */
+  .cashflow-tooltip{left:50% !important;transform:translateX(-50%)}
+}
+
+/* Tabla de Finanzas convertida en tarjetas apiladas */
+@media (max-width:640px){
+  .finance-table-wrap{overflow:visible}
+  .finance-table{min-width:0}
+  .finance-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .finance-table tbody,.finance-table tr,.finance-table td{display:block}
+  .finance-table tr{display:flex;flex-direction:column;border:1px solid rgba(147,197,253,.22);border-radius:12px;background:linear-gradient(165deg,rgba(255,255,255,.08),rgba(255,255,255,.03));box-shadow:0 10px 24px rgba(2,8,30,.28);padding:5px 13px 9px;margin:0 0 10px}
+  .finance-table td{display:flex;align-items:center;justify-content:space-between;gap:14px;border-top:0;padding:7px 0;white-space:normal;text-align:right}
+  .finance-table td::before{content:attr(data-label);flex:0 0 auto;color:#8fb0d8;font-size:9px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;text-align:left}
+  .finance-table td:first-child{flex-direction:column;align-items:flex-start;gap:3px;text-align:left;padding:9px 0 7px}
+  .finance-table td:first-child strong{font-size:13px}
+  .finance-table td:last-child{justify-content:flex-end}
+  .finance-table td:last-child::before{display:none}
+  .finance-table .table-secondary{white-space:normal}
+}
+
+@media (max-width:480px){
+  .topbar{height:60px}
+  .page-content{padding:24px 16px 32px}
+  .welcome-row h1,.empty-view h1{font-size:24px}
+  .welcome-row{margin-bottom:22px}
+  .metric-card{padding:17px;min-height:0}
+  .metric-card>strong{font-size:22px}
+  .panel{padding:15px}
+  .cashflow-chart{margin-top:48px}
+  .cashflow-bars .bar-group{gap:2px;padding:0 1px}
+  .cashflow-bars .bar{width:7px}
+  .month-bar{width:11px}
+  .mode-toggle button{font-size:10px;padding:9px 2px}
+  .transaction-preview{padding:10px 12px}
+  .finance-summary{gap:10px}
+}
+
+@media (max-width:380px){
+  .welcome-screen .welcome-copy h1{font-size:38px;letter-spacing:-2px}
+  .welcome-screen .welcome-section-intro h2,.welcome-screen .welcome-process h2,.welcome-screen .welcome-final h2{font-size:25px}
+  .welcome-screen .welcome-actions{flex-direction:column;align-items:stretch;width:100%}
+  .welcome-screen .welcome-actions>*{width:100%;justify-content:center}
+  .auth-card{padding:24px 18px 20px}
+}
