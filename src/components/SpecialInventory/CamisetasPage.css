@@ -1,0 +1,178 @@
+.camisetas-page {
+  color-scheme: dark;
+  --shirt-surface: #102243;
+  --shirt-line: #31466b;
+  --shirt-ink: #f0f5ff;
+  --shirt-muted: #bdcce4;
+  --shirt-blue: #79baff;
+  --shirt-good: #0aac23;
+  --shirt-warning: #fbb315;
+  --shirt-critical: #dc3c3d;
+  min-width: 0;
+  padding: clamp(12px, 2vw, 24px);
+  border-radius: 16px;
+  background: radial-gradient(ellipse at 20% 0%, #102654, transparent 52%), #08152f;
+  color: var(--shirt-ink);
+}
+.camisetas-page .shirt-breadcrumb { display: flex; flex-wrap: wrap; gap: 8px; color: var(--shirt-muted); font-size: .8rem; border-bottom: 1px solid var(--shirt-line); padding-bottom: 12px; }
+.shirt-breadcrumb strong { color: var(--shirt-ink); }
+.shirt-page-header { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+.shirt-page-header h1 { color: var(--shirt-ink); font-size: clamp(1.65rem, 2.5vw, 2.15rem); line-height: 1.12; margin: 2px 0 4px; }
+.shirt-page-header p, .shirt-kicker { margin: 0; color: var(--shirt-muted); font-size: .84rem; }
+.shirt-page-icon, .shirt-ref-icon { display: grid; place-items: center; flex-shrink: 0; border: 1px solid #426da5; border-radius: 12px; color: var(--shirt-blue); background: #142e57; }
+.shirt-page-icon { width: 56px; height: 56px; }
+.shirt-ref-icon { width: 48px; height: 46px; border-radius: 10px; background: radial-gradient(ellipse at 50% 70%, #283e60, #0a1529 72%); }
+.shirt-thumbnail-body { fill: #e1eaf6; stroke: #8da1ba; stroke-width: .8; }
+.shirt-thumbnail-seams { stroke: #788da8; stroke-opacity: .7; stroke-width: 1; }
+.shirt-ref-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; }
+.shirt-ref-status { padding: 2px 8px; border-radius: 999px; background: #174438; color: #b8f7d1; font-size: .68rem; font-weight: 700; }
+.camisetas-page .ref-card.expanded { box-shadow: 0 0 0 1px #578cff inset, 0 0 16px #2563eb26; }
+.camisetas-page .ref-card:not(.expanded) .ref-header { padding-block: 5px; }
+.shirt-side-card .shirt-swatch-list .color-swatch { width: 25px; height: 25px; }
+.shirt-header-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; }
+.camisetas-page :is(.shirt-header-actions, .shirt-sidebar) button { justify-content: center; gap: 7px; }
+.camisetas-page :is(.shirt-header-actions, .shirt-sidebar) .primary-button { background: #1458dd; border: 1px solid #518bff; color: #fff; }
+.camisetas-page :is(.shirt-header-actions, .shirt-sidebar) .primary-button:hover:not(:disabled) { background: #104ac3; }
+.camisetas-page :is(.shirt-header-actions, .shirt-sidebar, .shirt-ref-footer) .cancel-button { color: var(--shirt-ink); background: #142a50; border: 1px solid #507fb3; border-radius: 8px; padding: 7px 10px; min-height: 34px; }
+.camisetas-page :is(.shirt-header-actions, .shirt-sidebar, .shirt-ref-footer) .cancel-button:hover { background: #1e3b65; }
+.shirt-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; }
+.shirt-metric { position: relative; min-width: 0; padding: 10px 8px 10px 40px; border: 1px solid var(--shirt-line); border-radius: 10px; background: var(--shirt-surface); }
+.shirt-metric dt { font-size: .75rem; line-height: 1.25; color: var(--shirt-muted); overflow-wrap: anywhere; }
+.shirt-metric-icon { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--shirt-blue); }
+.shirt-metric dd { margin: 3px 0 0; color: var(--shirt-ink); font: 700 1.3rem/1.15 'Space Grotesk', sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.shirt-metric small { font: 600 .75rem 'DM Sans', sans-serif; }
+.shirt-metric[data-tone=primary] { border-color: #397fda; background: #122a51; }
+.shirt-metric[data-tone=warning] { border-color: #705b32; }
+.shirt-metric[data-tone=critical] { border-color: #794252; }
+.shirt-metric[data-tone=warning] svg, .shirt-legend [data-tone=warning] { color: var(--shirt-warning); }
+.shirt-metric[data-tone=critical] svg, .shirt-legend [data-tone=critical] { color: var(--shirt-critical); }
+.shirt-legend [data-tone=good] { color: var(--shirt-good); }
+.shirt-workspace-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 17.5rem); gap: 14px; align-items: start; }
+.shirt-main-column, .shirt-sidebar { min-width: 0; }
+.camisetas-page .camisetas-toolbar { margin-bottom: 10px; gap: 8px; }
+.camisetas-page .camisetas-toolbar .search-field { flex: 1 1 12rem; max-width: none; min-width: 0; }
+.camisetas-page .camisetas-toolbar .search-field input { min-width: 0; }
+.shirt-view-toggle { display: inline-flex; gap: 2px; }
+.shirt-view-toggle button[aria-pressed=true] { border-color: #568dff; background: #1458dd; color: white; }
+.shirt-reference-panel .no-results { padding: 28px 10px; border: 1px solid var(--shirt-line); border-radius: 10px; }
+.camisetas-page .refs-list { gap: 8px; }
+.camisetas-page .shirt-reference-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.camisetas-page .ref-card.expanded { border-color: #578cff; grid-column: 1 / -1; }
+.camisetas-page .ref-header { gap: 8px; padding: 10px; }
+.camisetas-page .ref-header .ref-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.camisetas-page .ref-header .ref-stats .stat { flex-direction: column; gap: 0; }
+.camisetas-page .ref-header .ref-stats strong { color: var(--shirt-ink); font-size: 1.12rem; }
+.camisetas-page .ref-header > svg { flex-shrink: 0; }
+.camisetas-page .ref-header > svg.rotated { transform: rotate(180deg); }
+.camisetas-page .ref-expanded h4 { margin: 0 0 8px; }
+.camisetas-page .shirt-size-row { grid-template-columns: minmax(2.75rem, 13%) minmax(0, 1fr) minmax(2.75rem, 10%); }
+.camisetas-page .color-cell.out { opacity: 1; }
+.shirt-legend { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 10px; font-size: .72rem; color: var(--shirt-muted); }
+.shirt-legend li, .shirt-swatch-list { display: flex; align-items: center; gap: 5px; }
+.shirt-sidebar { display: grid; gap: 10px; }
+.shirt-side-card { min-width: 0; display: grid; gap: 9px; background: var(--shirt-surface); border: 1px solid var(--shirt-line); border-radius: 12px; padding: 11px; }
+.shirt-side-heading { display: flex; align-items: flex-start; gap: 8px; }
+.shirt-side-heading > svg { flex-shrink: 0; color: var(--shirt-blue); }
+.shirt-side-heading h2 { margin: 0; font-size: .95rem; }
+.shirt-side-card p { margin: 0; color: var(--shirt-muted); font-size: .78rem; }
+.shirt-side-heading p { margin-top: 3px; }
+.shirt-swatch-list { list-style: none; margin: 0; padding: 0; flex-wrap: wrap; }
+.shirt-swatch-list .color-swatch { display: block; }
+.shirt-swatch-extra { color: var(--shirt-ink); font-size: .72rem; border: 1px solid var(--shirt-line); padding: 3px 5px; border-radius: 12px; }
+.shirt-color-form { display: grid; gap: 9px; }
+.shirt-color-fields { display: grid; grid-template-columns: minmax(0, .65fr) minmax(0, 1fr); min-width: 0; padding: 0; margin: 0; gap: 8px; border: 0; }
+.shirt-color-fields label { display: grid; min-width: 0; gap: 3px; font-size: .75rem; }
+.shirt-color-fields input { width: 100%; min-width: 0; height: 33px; border-radius: 6px; border: 1px solid var(--shirt-line); background: #0a1935; color: var(--shirt-ink); padding: 3px 6px; }
+.shirt-color-fields input[type=color] { cursor: pointer; }
+.shirt-color-name, .shirt-color-fields .shirt-color-preview { grid-column: 1 / -1; }
+.shirt-color-fields .shirt-color-preview { margin: 0; font-size: .75rem; }
+.shirt-catalog-list { display: grid; gap: 6px; }
+.camisetas-page .shirt-catalog-list .color-chip-actions { opacity: 1; }
+.camisetas-page :is(button, input, select):focus-visible { outline: 2px solid #8cc7ff; outline-offset: 2px; }
+@media (max-width: 1250px) {
+  .shirt-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1020px) {
+  .shirt-workspace-grid { grid-template-columns: minmax(0, 1fr); }
+  .shirt-sidebar { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }
+}
+@media (max-width: 720px) {
+  .shirt-sidebar { grid-template-columns: minmax(0, 1fr); }
+  .shirt-header-actions { margin-inline-start: 0; }
+}
+@media (max-width: 540px) {
+  .shirt-summary, .camisetas-page .shirt-reference-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .camisetas-page .shirt-reference-grid .ref-header .shirt-ref-icon { display: none; }
+}
+@media (forced-colors: active) {
+  .shirt-metric, .shirt-side-card, .camisetas-page .ref-card { border-color: CanvasText; }
+  .shirt-view-toggle button[aria-pressed=true] { border-color: Highlight; }
+}
+
+.shirt-sort, .shirt-ref-toolbar, .shirt-ref-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.shirt-ref-toolbar { justify-content: space-between; margin-bottom: 8px; }
+
+.camisetas-page .shirt-ref-toolbar h4 { margin: 0; }
+
+.shirt-ref-controls .cancel-button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #507fb3; background: #142a50; color: var(--shirt-ink); padding: 6px 9px; min-height: 32px; }
+
+.shirt-ref-overflow { position: relative; }
+
+.shirt-ref-overflow summary { list-style: none; cursor: pointer; }
+
+.shirt-ref-overflow summary::-webkit-details-marker { display: none; }
+
+.shirt-ref-overflow > div { position: absolute; right: 0; z-index: 2; display: grid; gap: 6px; padding: 8px; width: max-content; background: var(--shirt-surface); border: 1px solid var(--shirt-line); border-radius: 8px; }
+
+.shirt-target-list { display: flex; flex-wrap: wrap; gap: 8px; max-height: 50vh; overflow: auto; }
+
+.shirt-target-list button { display: inline-flex; align-items: center; gap: 6px; }
+
+.shirt-title-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+.shirt-title-row h1 { margin-inline-end: 8px; }
+
+.shirt-display-options > div { inset-inline-start: 0; inset-inline-end: auto; }
+
+.shirt-display-options label { display: grid; gap: 5px; font-size: .8rem; }
+
+@media (max-width: 540px) {
+
+  .camisetas-page .camisetas-toolbar .search-field { flex-basis: 100%; }
+
+  .camisetas-page .camisetas-toolbar .toolbar-actions { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+
+  .shirt-header-actions { width: 100%; }
+
+  .shirt-header-actions > button { flex: 1 1 10rem; }
+
+  .shirt-ref-toolbar h4 { width: 100%; }
+
+  .shirt-ref-controls .cancel-button { min-height: 40px; }
+
+  .camisetas-page .ref-header .ref-stats strong { font-size: 1rem; }
+
+}
+
+.camisetas-page .shirt-reference-panel .shirt-empty-state { display: grid; justify-items: center; align-content: center; gap: 10px; min-height: 180px; padding: 22px 16px; text-align: center; background: var(--shirt-surface); color: var(--shirt-muted); }
+
+.shirt-empty-state strong { color: var(--shirt-ink); }
+
+.shirt-empty-state > svg { color: var(--shirt-blue); flex-shrink: 0; }
+
+.shirt-empty-inline { display: flex; align-items: center; gap: 12px; padding: 14px; margin-bottom: 10px; border: 1px dashed var(--shirt-line); border-radius: 8px; }
+
+.shirt-empty-inline p { color: var(--shirt-muted); margin: 3px 0 0; font-size: .8rem; }
+
+.shirt-ref-footer .cancel-button:disabled { opacity: .55; cursor: not-allowed; }
+
+@media (min-width: 1251px) {
+
+  .shirt-workspace-grid { grid-template-columns: minmax(0, 1fr) clamp(16rem, 18vw, 18.25rem); gap: 18px; }
+
+  .camisetas-page .shirt-size-row { grid-template-columns: 4.75rem minmax(0, 1fr) 4.5rem; }
+
+  .shirt-side-card { padding: 14px; }
+
+}

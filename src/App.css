@@ -778,19 +778,36 @@ th{color:#7d9cc4}
 .color-chip-wrapper:hover .color-chip-actions{opacity:1}
 .color-chip-wrapper .icon-btn.micro{width:20px;height:20px}
 
-/* Bulk entry modal */
-.bulk-entry-modal{min-width:500px;max-width:90vw;max-height:80vh;overflow-y:auto}
-.bulk-entry-grid{display:grid;grid-template-columns:100px repeat(auto-fill, 80px);gap:8px;padding:8px 0;max-height:400px;overflow-y:auto}
-.bulk-header{font-size:11px;color:#9db9e2;font-weight:600;text-align:center;padding:4px}
-.bulk-row{display:contents}
-.bulk-color-name{display:flex;align-items:center;gap:6px;font-size:11px;color:#dbeafe;padding:8px 4px;grid-column:1}
-.bulk-color-name .swatch{width:14px;height:14px;border-radius:50%}
-.bulk-input{width:100%;height:32px;padding:0 8px;border:1px solid rgba(147,197,253,.22);border-radius:6px;background:rgba(10,25,56,.6);color:#eaf3ff;font-size:12px;text-align:center;outline:0}
-.bulk-input:focus{border-color:#38bdf8;box-shadow:0 0 0 3px rgba(56,189,248,.2)}
+/* Gestión de existencias de Camisetas */
+.camisetas-page .shirt-stock-modal{max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}
+.shirt-stock-fields{min-width:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:12px;border:1px solid var(--line);border-radius:8px;padding:12px;margin:0}
+.shirt-stock-fields label{display:grid;gap:6px;min-width:0}
+.shirt-stock-fields input,.shirt-stock-fields select{min-width:0;width:100%}
+.shirt-stock-history{max-height:12rem;overflow:auto;padding-inline-start:24px}
+.shirt-bulk-rows{display:grid;gap:12px}
 
 /* Stock indicators in reference header */
 .ref-stats .stat.low-indicator{color:#fbbf24}
 .ref-stats .stat.out-indicator{color:#f87171}
 
-/* Modal adjustments for bulk entry */
-.modal.bulk-entry-modal .modal-heading{padding-bottom:12px}
+.camisetas-page .shirt-sizes-table{display:grid;gap:5px}
+.camisetas-page .shirt-size-row{display:grid;grid-template-columns:minmax(3.25rem,7rem) minmax(0,1fr) minmax(3rem,4.5rem);gap:6px;align-items:center}
+.camisetas-page .shirt-size-head{font-size:.78rem;color:#dbeafe}
+.camisetas-page .shirt-size-row>[role=rowheader],.camisetas-page .shirt-size-head>span{background:rgba(147,197,253,.10);padding:6px;border-radius:6px;overflow-wrap:anywhere}
+.camisetas-page .shirt-size-row>:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.camisetas-page .shirt-size-colors{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px;align-items:center}
+.camisetas-page .shirt-size-colors .icon-btn{width:22px;height:26px;padding:0}
+.camisetas-page .shirt-size-colors .icon-btn:disabled{visibility:hidden}
+.camisetas-page .shirt-size-viewport{overflow-x:auto;scrollbar-width:thin;scrollbar-color:rgba(125,211,252,.35) transparent;padding-block:4px}
+.camisetas-page .shirt-size-track{display:flex;gap:6px;width:max-content;max-width:none}
+.camisetas-page .shirt-size-track .color-cell{flex:none;max-width:156px}
+.camisetas-page .shirt-add-variant{font:inherit;font-size:.75rem;color:#bfdbfe;white-space:nowrap}
+.camisetas-page .shirt-ref-footer{display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-top:12px}
+.camisetas-page .shirt-color-preview,.camisetas-page .shirt-size-list li{display:flex;align-items:center;gap:8px}
+.camisetas-page .shirt-size-list{list-style:none;display:grid;gap:6px;padding:0;margin:0}
+.camisetas-page .shirt-size-list li strong{flex:1;overflow-wrap:anywhere}
+.camisetas-page .shirt-size-form{display:flex;flex-wrap:wrap;align-items:end;gap:8px}
+.camisetas-page .shirt-size-form label{display:grid;gap:6px;flex:1;min-width:10rem}
+.camisetas-page .color-chip-wrapper:focus-within .color-chip-actions{opacity:1}
+@media (hover:none){.camisetas-page .color-chip-actions{opacity:1}}
+@media (max-width:640px){.camisetas-page .shirt-size-row{grid-template-columns:minmax(2.5rem,15%) minmax(0,1fr) minmax(2.65rem,15%)}.camisetas-page .shirt-size-colors{gap:2px}.camisetas-page .shirt-size-colors .icon-btn{width:17px}.camisetas-page .ref-expanded{padding:8px}}

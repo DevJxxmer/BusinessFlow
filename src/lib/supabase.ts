@@ -254,6 +254,33 @@ export async function deleteShirtColor(id: string) {
   return { error }
 }
 
+export type ShirtSize = { reference_id: string; name: string; position: number }
+
+export async function getShirtSizes(referenceIds: string[]) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  if (!referenceIds.length) return { data: [], error: null }
+  return supabase.from('shirt_sizes').select('reference_id, name, position').in('reference_id', referenceIds).returns<ShirtSize[]>()
+}
+
+export async function importShirtSizes(sizes: Array<Pick<ShirtSize, 'reference_id' | 'name'>>) {
+  if (!supabase) return { error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_sizes').upsert(sizes, { onConflict: 'reference_id,name', ignoreDuplicates: true })
+}
+
+export async function saveShirtSize(referenceId: string, name: string, previousName?: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const table = supabase.from('shirt_sizes')
+  const query = previousName
+    ? table.update({ name }).eq('reference_id', referenceId).eq('name', previousName)
+    : table.insert({ reference_id: referenceId, name })
+  return query.select('reference_id, name, position').single<ShirtSize>()
+}
+
+export async function deleteShirtSize(referenceId: string, name: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_sizes').delete().eq('reference_id', referenceId).eq('name', name).select('name').single()
+}
+
 export async function getShirtVariants(referenceId: string) {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
   return supabase
@@ -265,14 +292,9 @@ export async function getShirtVariants(referenceId: string) {
     .eq('reference_id', referenceId)
 }
 
-export async function createShirtVariant(variant: { reference_id: string; color_id: string; size: string; stock?: number }) {
+export async function createShirtVariant(variant: { reference_id: string; color_id: string; size: string }) {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
-  return supabase.from('shirt_variants').insert(variant).select('*').single()
-}
-
-export async function updateShirtVariant(id: string, updates: { stock?: number; size?: string; color_id?: string }) {
-  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
-  return supabase.from('shirt_variants').update(updates).eq('id', id).select('*').single()
+  return supabase.from('shirt_variants').insert(variant).select('*, color:shirt_colors(*)').single()
 }
 
 export async function deleteShirtVariant(id: string) {
@@ -286,15 +308,17 @@ export async function getShirtMovements(variantId: string) {
   return supabase.from('shirt_movements').select('*').eq('variant_id', variantId).order('created_at', { ascending: false })
 }
 
-export async function createShirtMovement(movement: { variant_id: string; type: 'entry' | 'exit' | 'adjustment'; quantity: number; reason?: string }) {
-  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
-  return supabase.from('shirt_movements').insert(movement).select('*').single()
-}
+export type ShirtMovementInput = Pick<ShirtMovement, 'variant_id' | 'type' | 'quantity'> & { reason?: string }
 
-export async function deleteShirtMovement(id: string) {
-  if (!supabase) return { error: new Error('Supabase no está configurado') }
-  const { error } = await supabase.from('shirt_movements').delete().eq('id', id)
-  return { error }
+export async function applyShirtMovements(projectId: string, movements: ShirtMovementInput[]): Promise<
+  { data: Array<{ variant_id: string; stock: number }>; error: null } | { data: null; error: Error }
+> {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const { data, error } = await supabase.rpc('apply_shirt_movements', { p_project_id: projectId, p_movements: movements })
+    .overrideTypes<Array<{ variant_id: string; stock: number }>, { merge: false }>()
+  if (error) return { data: null, error }
+  if (!Array.isArray(data)) return { data: null, error: new Error('No se recibió el saldo actualizado.') }
+  return { data, error: null }
 }
 
 // Función para obtener stock consolidado por referencia
