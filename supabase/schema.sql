@@ -48,9 +48,13 @@ create table if not exists public.products (
   name text not null,
   sale_price numeric(14, 2) not null check (sale_price > 0),
   active boolean not null default true,
-  created_at timestamptz not null default now(),
-  unique (project_id, code)
+  created_at timestamptz not null default now()
 );
+
+-- La unicidad del código solo aplica a productos activos:
+-- un producto eliminado (soft delete con active = false) libera su código.
+create unique index if not exists products_active_code_unique
+  on public.products (project_id, code) where active;
 
 create table if not exists public.inventory_movements (
   id uuid primary key default gen_random_uuid(),

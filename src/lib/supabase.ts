@@ -113,6 +113,7 @@ export type UserSettingsData = {
   timezone: string
   weekStartsOn: string
   reminders: boolean
+  specialInventories: Array<{ id: string; name: string }>
 }
 
 export async function getUserSettings(userId: string) {
@@ -171,4 +172,147 @@ export async function migrateLocalData(projectId: string, payload: {
 }) {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
   return supabase.rpc('migrate_local_data', { target_project_id: projectId, p_payload: payload })
+}
+
+// ===== CAMISETAS (Inventario Especial) =====
+
+export type ShirtReference = {
+  id: string
+  project_id: string
+  name: string
+  description: string | null
+  created_at: string
+}
+
+export type ShirtColor = {
+  id: string
+  project_id: string
+  name: string
+  hex_code: string
+  created_at: string
+}
+
+export type ShirtVariant = {
+  id: string
+  reference_id: string
+  color_id: string
+  size: string
+  stock: number
+  updated_at: string
+  // Joined data
+  color?: ShirtColor
+}
+
+export type ShirtMovement = {
+  id: string
+  variant_id: string
+  type: 'entry' | 'exit' | 'adjustment'
+  quantity: number
+  reason: string | null
+  created_at: string
+}
+
+export async function getShirtReferences(projectId: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_references').select('*').eq('project_id', projectId).order('created_at', { ascending: true })
+}
+
+export async function createShirtReference(projectId: string, reference: { name: string; description?: string }) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_references').insert({ project_id: projectId, ...reference }).select('*').single()
+}
+
+export async function updateShirtReference(id: string, updates: { name?: string; description?: string }) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_references').update(updates).eq('id', id).select('*').single()
+}
+
+export async function deleteShirtReference(id: string) {
+  if (!supabase) return { error: new Error('Supabase no está configurado') }
+  const { error } = await supabase.from('shirt_references').delete().eq('id', id)
+  return { error }
+}
+
+export async function getShirtColors(projectId: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_colors').select('*').eq('project_id', projectId).order('created_at', { ascending: true })
+}
+
+export async function createShirtColor(projectId: string, color: { name: string; hex_code: string }) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_colors').insert({ project_id: projectId, ...color }).select('*').single()
+}
+
+export async function updateShirtColor(id: string, updates: { name?: string; hex_code?: string }) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_colors').update(updates).eq('id', id).select('*').single()
+}
+
+export async function deleteShirtColor(id: string) {
+  if (!supabase) return { error: new Error('Supabase no está configurado') }
+  const { error } = await supabase.from('shirt_colors').delete().eq('id', id)
+  return { error }
+}
+
+export async function getShirtVariants(referenceId: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase
+    .from('shirt_variants')
+    .select(`
+      *,
+      color:shirt_colors(*)
+    `)
+    .eq('reference_id', referenceId)
+}
+
+export async function createShirtVariant(variant: { reference_id: string; color_id: string; size: string; stock?: number }) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_variants').insert(variant).select('*').single()
+}
+
+export async function updateShirtVariant(id: string, updates: { stock?: number; size?: string; color_id?: string }) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_variants').update(updates).eq('id', id).select('*').single()
+}
+
+export async function deleteShirtVariant(id: string) {
+  if (!supabase) return { error: new Error('Supabase no está configurado') }
+  const { error } = await supabase.from('shirt_variants').delete().eq('id', id)
+  return { error }
+}
+
+export async function getShirtMovements(variantId: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_movements').select('*').eq('variant_id', variantId).order('created_at', { ascending: false })
+}
+
+export async function createShirtMovement(movement: { variant_id: string; type: 'entry' | 'exit' | 'adjustment'; quantity: number; reason?: string }) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  return supabase.from('shirt_movements').insert(movement).select('*').single()
+}
+
+export async function deleteShirtMovement(id: string) {
+  if (!supabase) return { error: new Error('Supabase no está configurado') }
+  const { error } = await supabase.from('shirt_movements').delete().eq('id', id)
+  return { error }
+}
+
+// Función para obtener stock consolidado por referencia
+export async function getShirtReferenceStock(projectId: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const { data: references } = await getShirtReferences(projectId)
+  if (!references) return { data: null, error: new Error('No se pudieron cargar referencias') }
+
+  const { data: variants } = await supabase
+    .from('shirt_variants')
+    .select(`
+      reference_id,
+      size,
+      stock,
+      color_id,
+      color:shirt_colors(id, name, hex_code)
+    `)
+    .in('reference_id', references.map(r => r.id))
+
+  return { data: { references, variants: variants ?? [] }, error: null }
 }

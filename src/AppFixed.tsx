@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   ArrowRight, ArrowUpRight, Bell, CalendarDays, ChevronDown,
   CircleHelp, CreditCard, Edit3, LayoutDashboard, LockKeyhole, Mail,
-  MapPin, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Search, Settings, Save, Sparkles, Trash2,
+  MapPin, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Search, Settings, Save, Sparkles, Star, Trash2,
   TrendingUp, UserPlus, UserRound, WalletCards, X,
 } from 'lucide-react'
-import './App.css'
+import { CamisetasPage } from './components/SpecialInventory/CamisetasPage'
 import {
   createAgendaEvent, createFinancialTransaction, createInventoryMovement,
   createProduct, createProject, createSaleTransaction, deleteFinancialTransaction,
@@ -25,7 +25,8 @@ type Movement = { id: string | number; productId: string; quantity: number; date
 type Transaction = { id: string | number; title: string; client: string; productId?: string | null; quantity: number; category: string; date: string; amount: number; type: TransactionType; account: string }
 type AgendaEvent = { id: string | number; title: string; client: string; date: string; time: string; duration: string; type: 'reunion' | 'tarea' | 'recordatorio'; location: string; status: 'confirmada' | 'pendiente' }
 type Project = { id: string; name: string; detail: string; initials: string; color: 'green' | 'coral' }
-type Settings = { businessName: string; ownerName: string; email: string; phone: string; currency: string; timezone: string; weekStartsOn: string; reminders: boolean }
+type SpecialInventory = { id: string; name: string }
+type Settings = { businessName: string; ownerName: string; email: string; phone: string; currency: string; timezone: string; weekStartsOn: string; reminders: boolean; specialInventories: SpecialInventory[] }
 
 const storageKeys = {
   selectedProject: 'businessflow:selectedProject', transactions: 'businessflow:transactions',
@@ -33,7 +34,7 @@ const storageKeys = {
   settings: 'businessflow:settings', agenda: 'businessflow:agenda',
 } as const
 
-const initialSettings: Settings = { businessName: '', ownerName: '', email: '', phone: '', currency: 'USD - Dólar estadounidense', timezone: 'GMT-3 · Buenos Aires', weekStartsOn: 'Lunes', reminders: true }
+const initialSettings: Settings = { businessName: '', ownerName: '', email: '', phone: '', currency: 'USD - Dólar estadounidense', timezone: 'GMT-3 · Buenos Aires', weekStartsOn: 'Lunes', reminders: true, specialInventories: [] }
 const currencyCodes: Record<string, string> = { 'USD - Dólar estadounidense': 'USD', 'ARS - Peso argentino': 'ARS', 'COP - Peso colombiano': 'COP', 'EUR - Euro': 'EUR' }
 
 function loadLocal<T>(key: string, fallback: T): T {
@@ -48,9 +49,17 @@ function userSettingsKey(ownerId: string) {
   return `${storageKeys.settings}:${ownerId}`
 }
 
+// Los inventarios especiales antiguos se guardaban como strings (solo existía 'camisetas'); se convierten al formato actual.
+function normalizeSpecialInventories(value: unknown): SpecialInventory[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map((item) => typeof item === 'string' ? { id: item, name: item === 'camisetas' ? 'Camisetas' : item } : (item as SpecialInventory))
+    .filter((item) => Boolean(item) && typeof item.id === 'string' && typeof item.name === 'string')
+}
+
 function normalizeSettings(value: unknown): Settings {
   if (!value || typeof value !== 'object') return initialSettings
-  return { ...initialSettings, ...(value as Partial<Settings>) }
+  return { ...initialSettings, ...(value as Partial<Settings>), specialInventories: normalizeSpecialInventories((value as Settings).specialInventories) }
 }
 
 // Mensaje accionable cuando faltan funciones RPC en la base de datos (schema.sql incompleto).
@@ -92,7 +101,7 @@ function App() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(() => loadLocal<string | null>(storageKeys.selectedProject, null))
   const [projects, setProjects] = useState<Project[]>([])
   const [activeView, setActiveView] = useState<View>('Resumen')
-  const [settings, setSettings] = useState<Settings>(() => loadLocal(storageKeys.settings, initialSettings))
+  const [settings, setSettings] = useState<Settings>(() => normalizeSettings(loadLocal<unknown>(storageKeys.settings, initialSettings)))
   const [transactions, setTransactions] = useState<Transaction[]>(() => loadLocal(storageKeys.transactions, []))
   const [products, setProducts] = useState<Product[]>(() => loadLocal(storageKeys.products, []))
   const [entries, setEntries] = useState<Movement[]>(() => loadLocal(storageKeys.entries, []))
@@ -102,8 +111,12 @@ function App() {
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
+  const [specialMenuOpen, setSpecialMenuOpen] = useState(false)
+  const [activeSpecialId, setActiveSpecialId] = useState<string | null>(null)
 
   const activeProject = projects.find((project) => project.id === selectedProjectId)
+  const hasCamisetas = Array.isArray(settings.specialInventories) && settings.specialInventories.some((item) => item.id === 'camisetas')
+  const activeSpecial = activeSpecialId ? settings.specialInventories.find((item) => item.id === activeSpecialId) ?? null : null
   // Cada cuenta guarda sus ajustes por separado; sin sesión real (modo demo) se usa una clave local.
   const settingsOwnerId = accountId ?? 'demo-local'
 
@@ -244,6 +257,39 @@ function App() {
       if (error) return `No se pudo guardar en la nube: ${error.message}. Tus ajustes quedaron guardados en este dispositivo.`
     }
     return null
+  }
+
+  // Abre una vista normal (y desactiva cualquier inventario especial activo).
+  const openView = (label: View) => {
+    setActiveSpecialId(null)
+    setActiveView(label)
+  }
+
+  // Crea (o abre, si ya existe) un inventario especial y navega a su categoría.
+  const createSpecialInventory = async (name: string, id?: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    setSpecialMenuOpen(false)
+    if (id && hasCamisetas && id === 'camisetas') { setActiveSpecialId(id); return }
+    const newItem: SpecialInventory = { id: id ?? `special-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: trimmed }
+    const error = await saveSettings({ ...settings, specialInventories: [...settings.specialInventories, newItem] })
+    if (error) { window.alert(error); return }
+    setActiveSpecialId(newItem.id)
+  }
+
+  // Renombra un inventario especial (el nombre se guarda en la cuenta del usuario).
+  const renameSpecialInventory = async (id: string, name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    const error = await saveSettings({ ...settings, specialInventories: settings.specialInventories.map((item) => item.id === id ? { ...item, name: trimmed } : item) })
+    if (error) window.alert(error)
+  }
+
+  const removeSpecialInventory = async (id: string) => {
+    if (!window.confirm('¿Eliminar este inventario especial? Se quitará su categoría del espacio de trabajo.')) return
+    const error = await saveSettings({ ...settings, specialInventories: settings.specialInventories.filter((item) => item.id !== id) })
+    if (error) { window.alert(error); return }
+    if (activeSpecialId === id) { setActiveSpecialId(null); setActiveView('Inventario') }
   }
 
   if (!isAuthenticated) {
@@ -387,26 +433,64 @@ function App() {
           <span className={`workspace-dot ${activeProject?.color ?? 'green'}`}>{activeProject?.initials ?? 'BF'}</span>
           <span className="workspace-name">{activeProject?.name ?? 'Mi negocio'}<small>{activeProject?.detail ?? 'Proyecto activo'}</small></span><ChevronDown size={15} />
         </button>
-        {workspaceMenuOpen && <div className="popover workspace-popover"><span className="popover-label">TUS PROYECTOS</span>{projects.map((project) => <button key={project.id} className={`popover-option ${project.id === selectedProjectId ? 'selected' : ''}`} onClick={() => { setSelectedProjectId(project.id); setWorkspaceMenuOpen(false) }}><span className={`workspace-dot ${project.color}`}>{project.initials}</span><span><strong>{project.name}</strong><small>{project.detail}</small></span></button>)}<button className="popover-create" onClick={() => { setWorkspaceMenuOpen(false); setActiveView('Configuración') }}><Plus size={14} /> Administrar proyectos</button></div>}
+        {workspaceMenuOpen && <div className="popover workspace-popover"><span className="popover-label">TUS PROYECTOS</span>{projects.map((project) => <button key={project.id} className={`popover-option ${project.id === selectedProjectId ? 'selected' : ''}`} onClick={() => { setSelectedProjectId(project.id); setWorkspaceMenuOpen(false) }}><span className={`workspace-dot ${project.color}`}>{project.initials}</span><span><strong>{project.name}</strong><small>{project.detail}</small></span></button>)}<button className="popover-create" onClick={() => { setWorkspaceMenuOpen(false); openView('Configuración') }}><Plus size={14} /> Administrar proyectos</button></div>}
       </div>
-      <nav aria-label="Navegación principal"><span className="nav-label">Espacio de trabajo</span>{([{ label: 'Resumen', icon: LayoutDashboard }, { label: 'Finanzas', icon: WalletCards }, { label: 'Inventario', icon: Package }, { label: 'Agenda', icon: CalendarDays }] as const).map(({ label, icon: Icon }) => <button key={label} className={`nav-item ${activeView === label ? 'active' : ''}`} onClick={() => setActiveView(label)}><Icon size={18} /><span>{label}</span></button>)}<span className="nav-label nav-label-lower">Cuenta</span><button className={`nav-item ${activeView === 'Configuración' ? 'active' : ''}`} onClick={() => setActiveView('Configuración')}><Settings size={18} /><span>Configuración</span></button></nav>
+      <nav aria-label="Navegación principal"><span className="nav-label">Espacio de trabajo</span>{([{ label: 'Resumen', icon: LayoutDashboard }, { label: 'Finanzas', icon: WalletCards }, { label: 'Inventario', icon: Package }, { label: 'Agenda', icon: CalendarDays }] as const).map(({ label, icon: Icon }) => <Fragment key={label}>{label === 'Inventario' ? <div className={`nav-item nav-item-group ${activeView === label && !activeSpecialId ? 'active' : ''}`}><button className="nav-main-button" onClick={() => openView(label)}><Icon size={18} /><span>{label}</span></button><button className="nav-plus-button" aria-label="Agregar inventario especial" title="Agregar inventario especial" aria-expanded={specialMenuOpen} onClick={() => { setSpecialMenuOpen((value) => !value) }}><Plus size={14} /></button>{specialMenuOpen && <div className="popover specials-popover"><span className="popover-label">AGREGAR INVENTARIOS ESPECIALES</span><button className="popover-option specials-option" onClick={() => { void createSpecialInventory('Inventario Especial Para Camisetas', 'camisetas') }}><span className="specials-icon"><Star size={14} /></span><span><strong>Inventario Especial Para Camisetas</strong><small>{hasCamisetas ? 'Agregado · abrir categoría' : 'Agrega esta categoría'}</small></span></button><form className="specials-form" onSubmit={(event) => { event.preventDefault(); const input = event.currentTarget.elements.namedItem('name'); if (!(input instanceof HTMLInputElement) || !input.value.trim()) return; const value = input.value; input.value = ''; void createSpecialInventory(value) }}><input name="name" placeholder="Nombre del inventario especial..." maxLength={40} aria-label="Nombre del inventario especial" required /><button className="primary-button" type="submit"><Plus size={13} /> Crear</button></form></div>}</div> : <button className={`nav-item ${activeView === label && !activeSpecialId ? 'active' : ''}`} onClick={() => openView(label)}><Icon size={18} /><span>{label}</span></button>}{label === 'Inventario' && settings.specialInventories.map((item) => <button key={item.id} className={`nav-item nav-sub-item ${activeSpecialId === item.id ? 'active' : ''}`} onClick={() => setActiveSpecialId(item.id)}><Star size={15} /><span>{item.name}</span></button>)}</Fragment>)}<span className="nav-label nav-label-lower">Cuenta</span><button className={`nav-item ${activeView === 'Configuración' && !activeSpecialId ? 'active' : ''}`} onClick={() => openView('Configuración')}><Settings size={18} /><span>Configuración</span></button></nav>
       <div className="sidebar-bottom"><div className="help-link"><CircleHelp size={17} /><span>Centro de ayuda</span></div><div className="user-card"><span className="avatar">US</span><span><strong>Mi cuenta</strong><small>Administrador</small></span></div></div>
     </aside>
     <main className="main-content">
-      <header className="topbar"><div className="breadcrumb"><span>Espacio de trabajo</span><span>/</span><strong>{activeView}</strong></div><div className="top-actions"><button className="icon-button" aria-label="Notificaciones"><Bell size={19} /></button><div className="profile-menu-wrap"><button className="profile-button" onClick={() => { setProfileMenuOpen((value) => !value); setWorkspaceMenuOpen(false) }} aria-expanded={profileMenuOpen}><span className="avatar avatar-small">BF</span><ChevronDown size={15} /></button>{profileMenuOpen && <div className="popover profile-popover"><button className="popover-action" onClick={() => { setActiveView('Configuración'); setProfileMenuOpen(false) }}><Settings size={15} /> Configuración</button><button className="popover-action danger" onClick={async () => { await signOut(); settingsOwnerRef.current = null; setAccountId(null); setSelectedProjectId(null); setIsAuthenticated(false); setPublicScreen('login'); setProfileMenuOpen(false) }}>Cerrar sesión</button></div>}</div></div></header>
+      <header className="topbar"><div className="breadcrumb"><span>Espacio de trabajo</span><span>/</span><strong>{activeSpecial?.name ?? activeView}</strong></div><div className="top-actions"><button className="icon-button" aria-label="Notificaciones"><Bell size={19} /></button><div className="profile-menu-wrap"><button className="profile-button" onClick={() => { setProfileMenuOpen((value) => !value); setWorkspaceMenuOpen(false) }} aria-expanded={profileMenuOpen}><span className="avatar avatar-small">BF</span><ChevronDown size={15} /></button>{profileMenuOpen && <div className="popover profile-popover"><button className="popover-action" onClick={() => { openView('Configuración'); setProfileMenuOpen(false) }}><Settings size={15} /> Configuración</button><button className="popover-action danger" onClick={async () => { await signOut(); settingsOwnerRef.current = null; setAccountId(null); setSelectedProjectId(null); setIsAuthenticated(false); setPublicScreen('login'); setProfileMenuOpen(false) }}>Cerrar sesión</button></div>}</div></div></header>
       <div className="page-content" data-view={activeView}>
-        <div className="view-enter" key={activeView} role="tabpanel" aria-label={activeView}>
-          {activeView === 'Resumen' && <Dashboard totals={totals} transactions={transactions} products={products} entries={entries} exits={exits} settings={settings} onNew={() => setTransactionModalOpen(true)} onView={setActiveView} />}
-          {activeView === 'Finanzas' && <FinancePage transactions={transactions} products={products} totals={totals} settings={settings} onNew={() => setTransactionModalOpen(true)} onDelete={deleteTransaction} />}
-          {activeView === 'Inventario' && <InventoryPage projectId={selectedProjectId} products={products} entries={entries} exits={exits} setEntries={setEntries} setExits={setExits} settings={settings} onAddProduct={() => { setEditingProduct(null); setProductModalOpen(true) }} onEditProduct={(product) => { setEditingProduct(product); setProductModalOpen(true) }} onDeleteProduct={removeProduct} />}
-          {activeView === 'Agenda' && <AgendaPage projectId={selectedProjectId} />}
-          {activeView === 'Configuración' && <SettingsPage settings={settings} onMigrate={migrate} onSaveSettings={saveSettings} />}
+        <div className="view-enter" key={activeSpecial?.id ?? activeView} role="tabpanel" aria-label={activeSpecial?.name ?? activeView}>
+          {activeSpecial && activeSpecial.id === 'camisetas' ? (
+            <CamisetasPage projectId={selectedProjectId!} />
+          ) : activeSpecial ? (
+            <SpecialInventoryPage inventory={activeSpecial} onRename={renameSpecialInventory} onDelete={removeSpecialInventory} />
+          ) : null}
+          {!activeSpecial && activeView === 'Resumen' && <Dashboard totals={totals} transactions={transactions} products={products} entries={entries} exits={exits} settings={settings} onNew={() => setTransactionModalOpen(true)} onView={openView} />}
+          {!activeSpecial && activeView === 'Finanzas' && <FinancePage transactions={transactions} products={products} totals={totals} settings={settings} onNew={() => setTransactionModalOpen(true)} onDelete={deleteTransaction} />}
+          {!activeSpecial && activeView === 'Inventario' && <InventoryPage projectId={selectedProjectId} products={products} entries={entries} exits={exits} setEntries={setEntries} setExits={setExits} settings={settings} onAddProduct={() => { setEditingProduct(null); setProductModalOpen(true) }} onEditProduct={(product) => { setEditingProduct(product); setProductModalOpen(true) }} onDeleteProduct={removeProduct} />}
+          {!activeSpecial && activeView === 'Agenda' && <AgendaPage projectId={selectedProjectId} />}
+          {!activeSpecial && activeView === 'Configuración' && <SettingsPage settings={settings} onMigrate={migrate} onSaveSettings={saveSettings} />}
         </div>
       </div>
     </main>
     {isTransactionModalOpen && <TransactionModal products={products} settings={settings} onClose={() => setTransactionModalOpen(false)} onSubmit={addTransaction} />}
     {isProductModalOpen && <ProductModal product={editingProduct} onClose={() => { setProductModalOpen(false); setEditingProduct(null) }} onSubmit={editingProduct ? editProduct : addProduct} />}
   </div>
+}
+
+function SpecialInventoryPage({ inventory, onRename, onDelete }: { inventory: SpecialInventory; onRename: (id: string, name: string) => Promise<void>; onDelete: (id: string) => Promise<void> }) {
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(inventory.name)
+  useEffect(() => { setEditing(false); setName(inventory.name) }, [inventory.id, inventory.name])
+
+  return <>
+    <div className="finance-heading">
+      <p className="eyebrow">Inventario especial</p>
+      {editing ? (
+        <form className="special-rename-form" onSubmit={(event) => { event.preventDefault(); void onRename(inventory.id, name); setEditing(false) }}>
+          <input value={name} onChange={(event) => setName(event.target.value)} autoFocus maxLength={40} aria-label="Nombre del inventario especial" />
+          <button className="primary-button" type="submit"><Save size={14} /> Guardar</button>
+          <button className="cancel-button" type="button" onClick={() => { setName(inventory.name); setEditing(false) }}>Cancelar</button>
+        </form>
+      ) : (
+        <div className="special-title-row">
+          <h1>{inventory.name}</h1>
+          <button className="special-edit-button" aria-label="Editar nombre" title="Editar nombre" onClick={() => { setName(inventory.name); setEditing(true) }}><Edit3 size={15} /></button>
+          <button className="special-delete-button" aria-label="Eliminar inventario especial" title="Eliminar inventario especial" onClick={() => { void onDelete(inventory.id) }}><Trash2 size={15} /></button>
+        </div>
+      )}
+      <p className="subheading">Gestiona este inventario especial.</p>
+    </div>
+    <div className="panel inventory-panel">
+      <div className="no-results">
+        <span className="specials-icon specials-icon-large"><Star size={22} /></span>
+        <strong>{inventory.name}</strong>
+        <span>Aquí irá el contenido de esta categoría. Muy pronto.</span>
+      </div>
+    </div>
+  </>
 }
 
 function useLandingEffects<T extends HTMLElement>() {
