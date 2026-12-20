@@ -529,8 +529,9 @@ th{color:#7d9cc4}
 @keyframes fieldFromRight{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:translateX(0)}}
 .transaction-backdrop{animation:backdropIn .25s ease both}
 .modal.transaction-modal{animation:modalIn .34s cubic-bezier(.22,1,.36,1) both}
-.mode-toggle{position:relative;display:grid;grid-template-columns:repeat(3,1fr);background:rgba(147,197,253,.08);border:1px solid rgba(147,197,253,.22);border-radius:11px;padding:4px;margin-bottom:16px}
-.mode-toggle-indicator{position:absolute;top:4px;left:4px;width:calc((100% - 8px) / 3);height:calc(100% - 8px);border-radius:8px;background:linear-gradient(135deg,#2563eb,#1d4ed8);box-shadow:0 6px 18px rgba(37,99,235,.4);transition:transform .36s cubic-bezier(.22,1,.36,1),background .3s ease}
+.transaction-fieldset{border:0;padding:0;margin:0;min-inline-size:0}
+.mode-toggle{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:rgba(147,197,253,.08);border:1px solid rgba(147,197,253,.22);border-radius:11px;padding:4px;margin-bottom:16px}
+.mode-toggle-indicator{position:absolute;top:4px;left:4px;width:calc((100% - 8px) / 4);height:calc(100% - 8px);border-radius:8px;background:linear-gradient(135deg,#2563eb,#1d4ed8);box-shadow:0 6px 18px rgba(37,99,235,.4);transition:transform .36s cubic-bezier(.22,1,.36,1),background .3s ease}
 .mode-toggle.expense .mode-toggle-indicator{background:linear-gradient(135deg,#dc2626,#b91c1c);box-shadow:0 6px 18px rgba(220,38,38,.35)}
 .mode-toggle button{position:relative;z-index:1;border:0;background:transparent;color:#93b4dd;padding:9px 4px;font-size:11px;font-weight:700;border-radius:8px;transition:color .25s ease}
 .mode-toggle button.active{color:#ffffff}

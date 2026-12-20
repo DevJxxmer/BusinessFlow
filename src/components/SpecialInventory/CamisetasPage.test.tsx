@@ -150,7 +150,7 @@ describe('Existencias de Camisetas', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Polo/ }))
     expect(importShirtSizes).toHaveBeenCalledWith([{ reference_id: 'polo', name: '4XL' }])
     expect(localStorage.getItem(key)).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Agregar talla' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Gestionar tallas' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Renombrar talla M' }))
     fireEvent.change(within(dialog).getByLabelText('Renombrar M'), { target: { value: 'mediana' } })

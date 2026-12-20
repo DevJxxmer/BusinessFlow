@@ -176,3 +176,39 @@
   .shirt-side-card { padding: 14px; }
 
 }
+
+.shirt-modal-frame { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: 16px; background: rgb(3 10 24 / .77); backdrop-filter: blur(5px); overscroll-behavior: contain; }
+
+.shirt-modal-frame .shirt-stock-modal { color-scheme: dark; display: grid; gap: 14px; width: min(100%, 36rem); min-width: 0; max-height: calc(100dvh - 32px); margin: 0; padding: clamp(16px, 3vw, 25px); overflow: auto; overscroll-behavior: contain; border-radius: 16px; border: 1px solid #385784; background: linear-gradient(150deg, #14284b, #0b172e 70%); color: #eff5ff; box-shadow: 0 24px 70px #030812b3; }
+
+.shirt-modal-frame .modal-heading { margin: 0; padding-bottom: 12px; border-bottom: 1px solid #304867; }
+
+.shirt-modal-frame .modal-heading h3 { margin: 0; color: inherit; }
+
+.shirt-modal-frame :is(p, small, label) { color: #cfdef4; }
+
+.shirt-modal-frame :is(input, select, textarea) { min-width: 0; max-width: 100%; border: 1px solid #476489; border-radius: 8px; background: #09182f; color: #eff5ff; padding: 8px 10px; }
+
+.shirt-modal-frame :is(button, input, select, textarea):focus-visible { outline: 2px solid #8cc7ff; outline-offset: 2px; }
+
+.shirt-modal-frame .modal-actions { margin: 0; padding-top: 10px; border-top: 1px solid #304867; flex-wrap: wrap; }
+
+.shirt-modal-frame .primary-button { background: #1458dd; border: 1px solid #518bff; color: #fff; }
+
+.shirt-modal-frame .cancel-button { background: #152a4b; border: 1px solid #48688f; color: #ebf3ff; }
+
+.shirt-modal-frame [role=alert] { padding: 8px 12px; margin: 0; border-radius: 8px; background: #402437; color: #ffd4dc; }
+
+.shirt-modal-frame .shirt-catalog-list .color-chip-actions { opacity: 1; }
+
+@media (max-width: 540px) { .shirt-modal-frame .form-row { grid-template-columns: minmax(0, 1fr); } }
+
+.shirt-modal-frame .shirt-size-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+
+.shirt-modal-frame .shirt-size-form label { display: grid; gap: 6px; flex: 1 1 10rem; min-width: 0; }
+
+.shirt-modal-frame .shirt-size-list { display: grid; gap: 6px; list-style: none; margin: 0; padding: 0; }
+
+.shirt-modal-frame .shirt-size-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid #304867; border-radius: 8px; }
+
+.shirt-modal-frame .shirt-size-list li strong { flex: 1; overflow-wrap: anywhere; }

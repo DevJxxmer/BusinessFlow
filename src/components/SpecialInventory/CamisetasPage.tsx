@@ -1,5 +1,6 @@
+import { ShirtModalFrame } from './ShirtModalFrame'
 import { useEffect, useState, useMemo } from 'react'
-import { ChevronDown, Plus, Edit3, Trash2, Search, Minus, SlidersHorizontal, MoreVertical, History, Package, Upload, CheckCircle, X, Save, Shirt, Palette, Layers, List, LayoutGrid, Check, AlertTriangle, Ban, Settings2 } from 'lucide-react'
+import { ChevronDown, Plus, Edit3, Trash2, Search, Minus, SlidersHorizontal, MoreVertical, History, Package, Upload, CheckCircle, X, Save, Shirt, Palette, Layers, List, LayoutGrid, Check, AlertTriangle, Ban, Settings, Settings2 } from 'lucide-react'
 import {
   getShirtReferences,
   createShirtReference,
@@ -42,13 +43,16 @@ const STOCK_LEGEND = [
 
 interface CamisetasPageProps {
   projectId: string
+  name?: string
+  inventoryId?: string
+  onRename?: (id: string, name: string) => Promise<void>
 }
 
-export function CamisetasPage({ projectId }: CamisetasPageProps) {
-  return <CamisetasWorkspace key={projectId} projectId={projectId} />
+export function CamisetasPage({ projectId, name, inventoryId, onRename }: CamisetasPageProps) {
+  return <CamisetasWorkspace key={`${projectId}-${inventoryId ?? 'camisetas'}`} projectId={projectId} name={name} inventoryId={inventoryId} onRename={onRename} />
 }
 
-function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
+function CamisetasWorkspace({ projectId, name: inventoryNameProp, inventoryId, onRename }: CamisetasPageProps) {
   const [references, setReferences] = useState<ShirtReference[]>([])
   const [colors, setColors] = useState<ShirtColor[]>([])
   const [variants, setVariants] = useState<ShirtVariant[]>([])
@@ -98,6 +102,13 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
   const [sizeError, setSizeError] = useState('')
   const [savingSize, setSavingSize] = useState(false)
   const [referenceError, setReferenceError] = useState('')
+  const [inventoryName, setInventoryName] = useState(inventoryNameProp ?? 'Camisetas')
+  const [showRenameInventory, setShowRenameInventory] = useState(false)
+  const [renameInventoryName, setRenameInventoryName] = useState('')
+
+  useEffect(() => {
+    setInventoryName(inventoryNameProp ?? 'Camisetas')
+  }, [inventoryNameProp])
 
   function openSizesEditor(ref: ShirtReference) {
     setEditingSizesRef(ref.id)
@@ -292,6 +303,15 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
     }
     setReferences(prev => prev.map(r => r.id === editingRef.id ? data : r))
     setEditingRef(null)
+  }
+
+  async function handleRenameInventory(e: React.FormEvent) {
+    e.preventDefault()
+    const name = renameInventoryName.trim()
+    if (!name) return
+    if (inventoryId && onRename) { await onRename(inventoryId, name); setShowRenameInventory(false); return }
+    setInventoryName(name)
+    setShowRenameInventory(false)
   }
 
   async function handleDeleteRef(ref: ShirtReference) {
@@ -542,14 +562,15 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
 
   return (
     <div className="inventory-panel camisetas-page">
-      <nav className="shirt-breadcrumb" aria-label="Ubicación"><span>Espacio de trabajo</span><span aria-hidden="true">/</span><span>Inventario</span><span aria-hidden="true">/</span><strong aria-current="page">Camisetas</strong></nav>
+      <nav className="shirt-breadcrumb" aria-label="Ubicación"><span>Espacio de trabajo</span><span aria-hidden="true">/</span><span>Inventario</span><span aria-hidden="true">/</span><strong aria-current="page">{inventoryName}</strong></nav>
       <header className="shirt-page-header">
         <span className="shirt-page-icon"><Shirt size={29} aria-hidden="true" /></span>
         <div>
           <span className="shirt-kicker">Inventario especial</span>
           <div className="shirt-title-row">
-            <h1>Camisetas</h1>
-            <button type="button" className="icon-btn" aria-label="Editar catálogo de colores" onClick={() => { setColorError(''); setShowColorCatalog(true) }}><Edit3 size={16} /></button>
+            <h1>{inventoryName}</h1>
+            <button type="button" className="icon-btn" aria-label="Renombrar inventario" title="Renombrar inventario" onClick={() => { setRenameInventoryName(inventoryName); setShowRenameInventory(true) }}><Edit3 size={16} /></button>
+            <button type="button" className="icon-btn" aria-label="Gestionar colores" onClick={() => { setColorError(''); setShowColorCatalog(true) }}><Settings size={16} /></button>
             <details className="shirt-ref-overflow shirt-display-options">
               <summary className="icon-btn" aria-label="Opciones de visualización" title="Opciones de visualización"><Settings2 size={16} /></summary>
               <div><label>Filtrar por stock
@@ -561,7 +582,7 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
               </label></div>
             </details>
           </div>
-          <p>Gestiona tu inventario de camisetas por referencia, talla y color.</p>
+          <p>Gestiona tu inventario de {inventoryName.toLowerCase()} por referencia, talla y color.</p>
         </div>
         <div className="shirt-header-actions">
           <button type="button" className="cancel-button" onClick={openGlobalBulk}><Layers size={16} /> Importar / Entrada masiva</button>
@@ -604,9 +625,12 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
         </div>
       </div>
 
-      {referenceError && <p role="alert">{referenceError}</p>}
+      {referenceError && !showCreateRef && <p role="alert">{referenceError}</p>}
       {showCreateRef && (
-        <form className="camisetas-ref-form" onSubmit={handleCreateRef}>
+        <ShirtModalFrame onClick={() => setShowCreateRef(false)}>
+        <form className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-create-title" onSubmit={handleCreateRef}>
+          <div className="modal-heading"><h3 id="shirt-create-title">Nueva referencia</h3><button type="button" className="close-button" aria-label="Cerrar" onClick={() => setShowCreateRef(false)}><X size={18} /></button></div>
+          {referenceError && <p role="alert">{referenceError}</p>}
           <div className="form-row">
             <label>Nombre<input required value={newRefName} onChange={e => setNewRefName(e.target.value)} placeholder="Ej: Polo Classic" /></label>
             <label>Descripción<input value={newRefDesc} onChange={e => setNewRefDesc(e.target.value)} placeholder="Opcional" /></label>
@@ -616,6 +640,7 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
             <button type="submit" className="primary-button"><Plus size={14} /> Crear</button>
           </div>
         </form>
+        </ShirtModalFrame>
       )}
 
       <div className="shirt-reference-panel">
@@ -665,7 +690,7 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
                           <button type="button" className="cancel-button" onClick={() => setTarget({ refId: ref.id, action: 'entry' })}><Plus size={14} /> Entrada</button>
                           <button type="button" className="cancel-button" onClick={() => setTarget({ refId: ref.id, action: 'exit' })}><Minus size={14} /> Salida</button>
                           <button type="button" className="cancel-button" onClick={() => setTarget({ refId: ref.id, action: 'adjustment' })}><SlidersHorizontal size={14} /> Ajustar stock</button>
-                          <button type="button" className="cancel-button" onClick={() => openSizesEditor(ref)}><Shirt size={14} /> Agregar talla</button>
+                          <button type="button" className="cancel-button" onClick={() => openSizesEditor(ref)}><Shirt size={14} /> Gestionar tallas</button>
                           <button type="button" className="cancel-button" onClick={() => { setReferenceError(''); setEditRefName(ref.name); setEditRefDesc(ref.description ?? ''); setEditingRef(ref) }}><Edit3 size={14} /> Editar</button>
                           <details className="shirt-ref-overflow">
                             <summary className="icon-btn" aria-label="Más opciones"><MoreVertical size={16} /></summary>
@@ -686,7 +711,7 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
                       )}
                       {!tallas.length && <div className="shirt-empty-state shirt-empty-inline">
                         <Shirt size={20} aria-hidden="true" />
-                        <div><strong>No hay tallas en esta referencia</strong><p>Usa «Agregar talla» para empezar. Luego podrás asignar colores y registrar existencias.</p></div>
+                        <div><strong>No hay tallas en esta referencia</strong><p>Usa «Gestionar tallas» para empezar. Luego podrás asignar colores y registrar existencias.</p></div>
                       </div>}
                       {tallas.length > 0 && <div className="shirt-sizes-table" role="table" aria-label={`Existencias de ${ref.name}`}>
                         <div className="shirt-size-row shirt-size-head" role="row">
@@ -733,7 +758,7 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
             {colors.slice(0, 6).map(color => <li key={color.id}><span className="color-swatch" style={{ background: color.hex_code }} title={color.name} aria-label={color.name} role="img" /></li>)}
             {colors.length > 6 && <li><span className="shirt-swatch-extra" aria-label={`${colors.length - 6} colores más`}>+{colors.length - 6}</span></li>}
           </ul> : <p>No hay colores registrados.</p>}
-          <button type="button" className="cancel-button" onClick={() => { setColorError(''); setShowColorCatalog(true) }}><Palette size={15} /> Gestionar colores</button>
+          <button type="button" className="cancel-button" onClick={() => { setColorError(''); setShowColorCatalog(true) }}><Settings2 size={15} /> Gestionar colores</button>
         </section>
         <section className="shirt-side-card">
           <div className="shirt-side-heading"><Edit3 size={22} aria-hidden="true" /><h2>Agregar nuevo color</h2></div>
@@ -746,7 +771,22 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
       </aside>
       </div>
 
-      {target && <div className="modal-backdrop" onClick={() => setTarget(null)}>
+      {showRenameInventory && (
+        <ShirtModalFrame onClick={() => setShowRenameInventory(false)}>
+        <form className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-rename-title" onSubmit={handleRenameInventory}>
+          <div className="modal-heading"><h3 id="shirt-rename-title">Renombrar inventario</h3><button type="button" className="close-button" aria-label="Cerrar" onClick={() => setShowRenameInventory(false)}><X size={18} /></button></div>
+          <div className="form-row">
+            <label>Nombre<input required value={renameInventoryName} onChange={e => setRenameInventoryName(e.target.value)} placeholder="Ej: Ropa deportiva" /></label>
+          </div>
+          <div className="modal-actions">
+            <button type="button" className="cancel-button" onClick={() => setShowRenameInventory(false)}>Cancelar</button>
+            <button type="submit" className="primary-button"><Check size={14} /> Guardar</button>
+          </div>
+        </form>
+        </ShirtModalFrame>
+      )}
+
+      {target && <ShirtModalFrame onClick={() => setTarget(null)}>
         <section className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-target-title" onClick={e => e.stopPropagation()}>
           <div className="modal-heading"><h3 id="shirt-target-title">{target.action === 'color' ? 'Agregar color' : movementLabels[target.action]}</h3><button type="button" className="close-button" aria-label="Cerrar" onClick={() => setTarget(null)}><X size={18} /></button></div>
           <div className="shirt-target-list">
@@ -760,9 +800,9 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
             {(target.action === 'color' ? !getRefData(target.refId).tallas.length : !variants.some(variant => variant.reference_id === target.refId)) && <p>{target.action === 'color' ? 'Primero agrega una talla a esta referencia.' : 'Primero asigna un color a una talla de esta referencia.'}</p>}
           </div>
         </section>
-      </div>}
+      </ShirtModalFrame>}
 
-      {showColorCatalog && !editingColor && <div className="modal-backdrop" onClick={() => setShowColorCatalog(false)}>
+      {showColorCatalog && !editingColor && <ShirtModalFrame onClick={() => setShowColorCatalog(false)}>
         <section className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-catalog-title" onClick={e => e.stopPropagation()}>
           <div className="modal-heading"><h3 id="shirt-catalog-title">Gestionar colores</h3><button type="button" className="close-button" aria-label="Cerrar" onClick={() => setShowColorCatalog(false)}><X size={18} /></button></div>
           {colorError && <p role="alert">{colorError}</p>}
@@ -778,9 +818,9 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
           </div>
           <div className="modal-actions"><button type="button" className="primary-button" onClick={() => openColorEditor('new')}><Plus size={16} /> Nuevo color</button></div>
         </section>
-      </div>}
+      </ShirtModalFrame>}
 
-      {showBulkPicker && <div className="modal-backdrop" onClick={() => setShowBulkPicker(false)}>
+      {showBulkPicker && <ShirtModalFrame onClick={() => setShowBulkPicker(false)}>
         <form className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-bulk-picker-title"
           onClick={e => e.stopPropagation()} onSubmit={e => {
             e.preventDefault()
@@ -793,10 +833,10 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
           </select></label> : <p>Primero crea una referencia y asigna colores a sus tallas.</p>}
           {bulkRefs.length > 0 && <div className="modal-actions"><button type="submit" className="primary-button" disabled={!bulkPick}>Continuar</button></div>}
         </form>
-      </div>}
+      </ShirtModalFrame>}
 
       {selectedVariant && selectedColor && (
-        <div className="modal-backdrop" onClick={() => { if (!savingMovement) setMovementVariant(null) }}>
+        <ShirtModalFrame onClick={() => { if (!savingMovement) setMovementVariant(null) }}>
           <form className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-stock-title"
             onClick={e => e.stopPropagation()} onSubmit={submitMovement}>
             <div className="modal-heading">
@@ -836,11 +876,11 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
               if (await handleRemoveColor(selectedVariant.id)) setMovementVariant(null)
             }}>Quitar color de esta talla</button>
           </form>
-        </div>
+        </ShirtModalFrame>
       )}
 
       {bulkEntryRef && (
-        <div className="modal-backdrop" onClick={() => { if (!savingMovement) setBulkEntryRef(null) }}>
+        <ShirtModalFrame onClick={() => { if (!savingMovement) setBulkEntryRef(null) }}>
           <form className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-bulk-title"
             onClick={e => e.stopPropagation()} onSubmit={submitBulkEntry}>
             <div className="modal-heading">
@@ -875,11 +915,11 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
               <button type="submit" className="primary-button" disabled={savingMovement || !bulkRows.length}><CheckCircle size={14} /> {savingMovement ? 'Guardando…' : 'Aplicar entrada'}</button>
             </div>
           </form>
-        </div>
+        </ShirtModalFrame>
       )}
 
       {assignColor && !editingColor && (
-        <div className="modal-backdrop" onClick={() => { if (!savingAssignment) setAssignColor(null) }}>
+        <ShirtModalFrame onClick={() => { if (!savingAssignment) setAssignColor(null) }}>
           <form className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-assign-title"
             onClick={e => e.stopPropagation()} onSubmit={submitAssignment}>
             <div className="modal-heading">
@@ -898,11 +938,11 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
               <button type="submit" className="primary-button" disabled={savingAssignment || !assignedColorId}>Agregar a la talla</button>
             </div>
           </form>
-        </div>
+        </ShirtModalFrame>
       )}
 
       {editingColor && (
-        <div className="modal-backdrop" onClick={() => { if (!savingColor) setEditingColor(null) }}>
+        <ShirtModalFrame onClick={() => { if (!savingColor) setEditingColor(null) }}>
           <form className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-color-title"
             onClick={e => e.stopPropagation()} onSubmit={saveColor}>
             <div className="modal-heading">
@@ -916,11 +956,11 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
               <button type="submit" className="primary-button" disabled={savingColor}><Save size={14} /> Guardar color</button>
             </div>
           </form>
-        </div>
+        </ShirtModalFrame>
       )}
 
       {editingSizesRef && (
-        <div className="modal-backdrop" onClick={() => { if (!savingSize) setEditingSizesRef(null) }}>
+        <ShirtModalFrame onClick={() => { if (!savingSize) setEditingSizesRef(null) }}>
           <div className="modal shirt-stock-modal" role="dialog" aria-modal="true" aria-labelledby="shirt-sizes-title" onClick={e => e.stopPropagation()}>
             <div className="modal-heading">
               <h3 id="shirt-sizes-title">Gestionar tallas</h3>
@@ -937,14 +977,14 @@ function CamisetasWorkspace({ projectId }: CamisetasPageProps) {
             <ul className="shirt-size-list">
               {getTallasForRef(editingSizesRef).map(size => <li key={size}>
                 <strong>{size}</strong>
-                <button type="button" className="icon-btn" disabled={savingSize} aria-label={`Renombrar talla ${size}`}
-                  onClick={() => { setEditingSize(size); setNewSizeName(size); setSizeError('') }}><Edit3 size={14} /></button>
-                <button type="button" className="icon-btn danger" disabled={savingSize} aria-label={`Eliminar talla ${size}`}
-                  onClick={() => removeSize(editingSizesRef, size)}><Trash2 size={14} /></button>
+                <button type="button" className="cancel-button" disabled={savingSize} aria-label={`Renombrar talla ${size}`}
+                  onClick={() => { setEditingSize(size); setNewSizeName(size); setSizeError('') }}><Edit3 size={14} /> Editar</button>
+                <button type="button" className="cancel-button danger" disabled={savingSize} aria-label={`Eliminar talla ${size}`}
+                  onClick={() => removeSize(editingSizesRef, size)}><Trash2 size={14} /> Eliminar</button>
               </li>)}
             </ul>
           </div>
-        </div>
+        </ShirtModalFrame>
       )}
     </div>
   )

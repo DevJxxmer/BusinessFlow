@@ -7,14 +7,16 @@ import {
   TrendingUp, UserPlus, UserRound, WalletCards, X,
 } from 'lucide-react'
 import { CamisetasPage } from './components/SpecialInventory/CamisetasPage'
+import { TransactionModal } from './components/TransactionModal'
 import {
   createAgendaEvent, createFinancialTransaction, createInventoryMovement,
-  createProduct, createProject, createSaleTransaction, deleteFinancialTransaction,
+  createProduct, createProject, createSaleTransaction, createShirtSaleTransaction, deleteFinancialTransaction,
   deleteSaleTransaction, deleteProject, deleteProduct, getAgendaEvents,
   getFinancialTransactions, getInventoryMovements, getProducts, getProjects,
   getUserSettings, migrateLocalData, resetPasswordForEmail, saveUserSettings,
   signInWithPassword, signOut,
   signUpWithPassword, supabase, updateProduct, updateProject,
+  type FinancialTransactionRow,
 } from './lib/supabase'
 
 type View = 'Resumen' | 'Finanzas' | 'Inventario' | 'Agenda' | 'Configuración'
@@ -22,7 +24,11 @@ type PublicScreen = 'welcome' | 'login' | 'signup' | 'projects'
 type TransactionType = 'income' | 'expense'
 type Product = { id: string; name: string; sku: string; price: number }
 type Movement = { id: string | number; productId: string; quantity: number; date: string }
-type Transaction = { id: string | number; title: string; client: string; productId?: string | null; quantity: number; category: string; date: string; amount: number; type: TransactionType; account: string }
+type Transaction = { id: string | number; title: string; client: string; productId?: string | null; shirtVariantId?: string | null; quantity: number; category: string; date: string; amount: number; type: TransactionType; account: string }
+
+function financialTransactionShape(row: FinancialTransactionRow): Transaction {
+  return { id: row.id, title: row.title, client: row.client, productId: row.product_id, shirtVariantId: row.shirt_variant_id, quantity: row.quantity, category: row.category, date: row.transaction_date, amount: Number(row.amount), type: row.transaction_type, account: row.account }
+}
 type AgendaEvent = { id: string | number; title: string; client: string; date: string; time: string; duration: string; type: 'reunion' | 'tarea' | 'recordatorio'; location: string; status: 'confirmada' | 'pendiente' }
 type Project = { id: string; name: string; detail: string; initials: string; color: 'green' | 'coral' }
 type SpecialInventory = { id: string; name: string }
@@ -117,6 +123,7 @@ function App() {
   const activeProject = projects.find((project) => project.id === selectedProjectId)
   const hasCamisetas = Array.isArray(settings.specialInventories) && settings.specialInventories.some((item) => item.id === 'camisetas')
   const activeSpecial = activeSpecialId ? settings.specialInventories.find((item) => item.id === activeSpecialId) ?? null : null
+  // Cualquier inventario especial activo se muestra con la misma interfaz (tipo camisetas).
   // Cada cuenta guarda sus ajustes por separado; sin sesión real (modo demo) se usa una clave local.
   const settingsOwnerId = accountId ?? 'demo-local'
 
@@ -150,7 +157,7 @@ function App() {
     if (!supabase || !selectedProjectId) return
     Promise.all([getFinancialTransactions(selectedProjectId), getProducts(selectedProjectId), getInventoryMovements(selectedProjectId)]).then(([finance, catalog, movements]) => {
       if (finance.error) setAuthMessage(finance.error.message)
-      else setTransactions((finance.data ?? []).map((item) => ({ id: item.id, title: item.title, client: item.client, productId: item.product_id, quantity: item.quantity, category: item.category, date: item.transaction_date, amount: Number(item.amount), type: item.transaction_type, account: item.account })))
+      else setTransactions((finance.data ?? []).map(financialTransactionShape))
       if (catalog.error) setAuthMessage(catalog.error.message)
       else setProducts((catalog.data ?? []).map((item) => ({ id: item.id, name: item.name, sku: item.code, price: Number(item.sale_price) })))
       if (movements.error) setAuthMessage(movements.error.message)
@@ -267,12 +274,19 @@ function App() {
 
   // Crea (o abre, si ya existe) un inventario especial y navega a su categoría.
   const createSpecialInventory = async (name: string, id?: string) => {
+    console.log('createSpecialInventory called with:', name, id);
     const trimmed = name.trim()
     if (!trimmed) return
     setSpecialMenuOpen(false)
-    if (id && hasCamisetas && id === 'camisetas') { setActiveSpecialId(id); return }
+    // Si se pasa un id específico y ya existe ese inventario, abrirlo en lugar de duplicarlo.
+    if (id) {
+      const existing = settings.specialInventories.find((item) => item.id === id)
+      if (existing) { setActiveSpecialId(id); return }
+    }
     const newItem: SpecialInventory = { id: id ?? `special-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: trimmed }
+    console.log('Adding new item:', newItem);
     const error = await saveSettings({ ...settings, specialInventories: [...settings.specialInventories, newItem] })
+    console.log('Error from saveSettings:', error);
     if (error) { window.alert(error); return }
     setActiveSpecialId(newItem.id)
   }
@@ -285,13 +299,6 @@ function App() {
     if (error) window.alert(error)
   }
 
-  const removeSpecialInventory = async (id: string) => {
-    if (!window.confirm('¿Eliminar este inventario especial? Se quitará su categoría del espacio de trabajo.')) return
-    const error = await saveSettings({ ...settings, specialInventories: settings.specialInventories.filter((item) => item.id !== id) })
-    if (error) { window.alert(error); return }
-    if (activeSpecialId === id) { setActiveSpecialId(null); setActiveView('Inventario') }
-  }
-
   if (!isAuthenticated) {
     if (publicScreen === 'welcome') return <WelcomeScreen onStart={() => setPublicScreen('login')} onSignup={() => { setAuthMessage(''); setPublicScreen('signup') }} />
     if (publicScreen === 'login') return <><div className="app-cursor-glow" aria-hidden="true" /><LoginScreen message={authMessage} onBack={() => setPublicScreen('welcome')} onSignup={() => { setAuthMessage(''); setPublicScreen('signup') }} onForgot={async (email) => { const result = await resetPasswordForEmail(email); setAuthMessage(result.error ? result.error.message : 'Revisa tu correo para restablecer la contraseña.') }} onLogin={async (email, password) => { const result = await signInWithPassword(email, password); if (result.error) setAuthMessage(result.error?.message?.includes('{}') ? 'Error de conexión. Inténtalo de nuevo.' : result.error.message); else setPublicScreen('projects') }} /></>
@@ -301,58 +308,69 @@ function App() {
 
   if (!selectedProjectId) return <><div className="app-cursor-glow" aria-hidden="true" /><ProjectScreen projects={projects} message={authMessage} onBack={() => { setIsAuthenticated(false); setPublicScreen('login') }} onSelect={setSelectedProjectId} onCreate={async (name) => { const user = supabase ? await supabase.auth.getUser() : { data: { user: null } }; if (!user.data.user) return 'Sesión no encontrada'; const result = await createProject(name, user.data.user.id); if (result.error || !result.data) return result.error?.message ?? 'No se pudo crear el proyecto'; const project = projectShape(result.data, projects.length); setProjects((current) => [...current, project]); setSelectedProjectId(project.id); return null }} onRename={async (project, name) => { const result = await updateProject(project.id, name); if (result.error) return result.error.message; setProjects((current) => current.map((item) => item.id === project.id ? { ...item, name, initials: name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() } : item)); return null }} onDelete={async (project) => { if (projects.length <= 1) return 'Debe existir al menos un proyecto'; const result = await deleteProject(project.id); if (result.error) return result.error.message; setProjects((current) => current.filter((item) => item.id !== project.id)); return null }} /></>
 
-  const addTransaction = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
+  const addTransaction = async (form: FormData): Promise<string | null> => {
     const mode = String(form.get('mode') ?? '')
-    const type = (String(form.get('type') ?? (mode === 'expense' ? 'expense' : 'income'))) as TransactionType
-    const isSimpleIncome = mode === 'simpleIncome'
     const title = String(form.get('title') ?? '').trim()
     const client = String(form.get('client') ?? '').trim()
     const quantity = Number(form.get('quantity'))
-    const date = String(form.get('date'))
-    if (quantity <= 0 || !date) return
+    const date = String(form.get('date') ?? '')
+    const account = String(form.get('account') || 'Efectivo')
+    const amount = Number(form.get('amount'))
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 2147483647 || !date) return 'Indica una cantidad entera válida y una fecha.'
+    if (mode !== 'income' && (!Number.isFinite(amount) || amount <= 0)) return 'Ingresa un monto válido.'
+    if (mode !== 'expense' && !client) return 'Ingresa el nombre del cliente.'
 
-    if (type === 'income') {
-      const product = products.find((item) => item.id === String(form.get('productId')))
-      if (!product) { window.alert('Selecciona un producto válido.'); return }
-      if (!client) { window.alert('Ingresa el nombre del cliente.'); return }
-      const available = entries.filter((item) => item.productId === product.id).reduce((sum, item) => sum + item.quantity, 0) - exits.filter((item) => item.productId === product.id).reduce((sum, item) => sum + item.quantity, 0)
-      if (quantity > available) { window.alert(`Stock insuficiente. Disponible: ${available} unidades.`); return }
-      // Ingreso normal: cantidad × precio del producto. Ingreso simple: el monto final escrito a mano (descuentos/propinas).
-      const amount = isSimpleIncome ? Number(form.get('amount')) : quantity * product.price
-      if (isSimpleIncome && (!amount || amount <= 0)) { window.alert('Ingresa el monto final del ingreso simple.'); return }
-      const incomeTitle = title || `${product.name} × ${quantity}`
-      if (supabase && selectedProjectId) {
-        const result = await createSaleTransaction(selectedProjectId, { title: incomeTitle, client, product_id: product.id, quantity, category: String(form.get('category')), transaction_date: date, amount, account: String(form.get('account')) })
-        if (result.error) { window.alert(friendlyDbError(result.error.message)); return }
-        const sale = result.data as { transaction: Transaction; movement: Movement } | null
-        if (sale) {
-          setTransactions((current) => [{ id: sale.transaction.id, title: sale.transaction.title, client: sale.transaction.client, productId: sale.transaction.productId, quantity: sale.transaction.quantity, category: sale.transaction.category, date: sale.transaction.date, amount: Number(sale.transaction.amount), type: 'income', account: sale.transaction.account }, ...current])
-          setExits((current) => [...current, { id: sale.movement.id, productId: sale.movement.productId, quantity: sale.movement.quantity, date: sale.movement.date }])
-        } else await refreshData()
+    if (mode === 'specialIncome') {
+      const variantId = String(form.get('variantId') ?? '')
+      if (!variantId) return 'Selecciona una variante de camiseta.'
+      if (!supabase) return 'El inventario especial requiere una conexión con Supabase.'
+      const { data, error } = await createShirtSaleTransaction(selectedProjectId, {
+        variant_id: variantId, client, quantity, transaction_date: date, amount, account,
+      })
+      if (error || !data) {
+        if (error && (('code' in error && error.code === 'PGRST202') || error.message.includes('Could not find the function'))) {
+          return 'Para activar el ingreso especial, aplica en Supabase la migración 20261221_shirt_sale_transactions.sql.'
+        }
+        return error?.message ?? 'No se pudo confirmar la venta especial.'
+      }
+      setTransactions((current) => [financialTransactionShape(data), ...current])
+    } else if (mode === 'income' || mode === 'simpleIncome') {
+      const product = products.find((item) => item.id === form.get('productId'))
+      if (!product) return 'Selecciona un producto válido.'
+      const unitsForProduct = (movements: Movement[]) => movements.reduce((sum, item) => sum + (item.productId === product.id ? item.quantity : 0), 0)
+      const available = unitsForProduct(entries) - unitsForProduct(exits)
+      if (quantity > available) return `Stock insuficiente. Disponible: ${available} unidades.`
+      const saleAmount = mode === 'income' ? quantity * product.price : amount
+      const saleTitle = `${product.name} × ${quantity}`
+      const category = String(form.get('category') || 'Ventas')
+      if (supabase) {
+        const { data, error } = await createSaleTransaction(selectedProjectId, { title: saleTitle, client, product_id: product.id, quantity, category, transaction_date: date, amount: saleAmount, account })
+        if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
+        const sale = data as { transaction: Omit<Transaction, 'type'>; movement: Movement }
+        setTransactions((current) => [{ ...sale.transaction, type: 'income', amount: Number(sale.transaction.amount) }, ...current])
+        setExits((current) => [...current, sale.movement])
       } else {
         setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity, date }])
-        setTransactions((current) => [{ id: `tx-${Date.now()}`, title: incomeTitle, client, productId: product.id, quantity, category: String(form.get('category')), date, amount, type: 'income', account: String(form.get('account')) }, ...current])
+        setTransactions((current) => [{ id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id, quantity, category, date, amount: saleAmount, type: 'income', account }, ...current])
       }
-    } else {
-      const amount = Number(form.get('amount'))
-      if (!amount || amount < 0) { window.alert('Ingresa un monto válido.'); return }
-      if (supabase && selectedProjectId) {
-        const result = await createFinancialTransaction(selectedProjectId, { title, client: client || 'Sin proveedor', product_id: null, quantity, category: String(form.get('category') || 'Gastos'), transaction_date: date, amount, transaction_type: 'expense', account: String(form.get('account') || 'Efectivo') })
-        if (result.error || !result.data) { window.alert(result.error?.message ?? 'No se pudo guardar el gasto.'); return }
-        setTransactions((current) => [{ id: result.data.id, title: result.data.title, client: result.data.client, productId: null, quantity: result.data.quantity, category: result.data.category, date: result.data.transaction_date, amount: Number(result.data.amount), type: 'expense', account: result.data.account }, ...current])
+    } else if (mode === 'expense') {
+      if (!title) return 'Ingresa una descripción del gasto.'
+      const category = String(form.get('category') || 'Gastos')
+      if (supabase) {
+        const { data, error } = await createFinancialTransaction(selectedProjectId, { title, client: client || 'Sin proveedor', product_id: null, quantity, category, transaction_date: date, amount, transaction_type: 'expense', account })
+        if (error || !data) return error?.message ?? 'No se pudo guardar el gasto.'
+        setTransactions((current) => [financialTransactionShape(data), ...current])
       } else {
-        setTransactions((current) => [{ id: `tx-${Date.now()}`, title, client: client || 'Sin proveedor', productId: null, quantity, category: String(form.get('category') || 'Gastos'), date, amount, type: 'expense', account: String(form.get('account') || 'Efectivo') }, ...current])
+        setTransactions((current) => [{ id: `tx-${Date.now()}`, title, client: client || 'Sin proveedor', productId: null, quantity, category, date, amount, type: 'expense', account }, ...current])
       }
-    }
-    setTransactionModalOpen(false)
+    } else return 'Selecciona un tipo de operación válido.'
+    return null
   }
 
   const refreshData = async () => {
     if (!supabase || !selectedProjectId) return
     const [finance, catalog, movements] = await Promise.all([getFinancialTransactions(selectedProjectId), getProducts(selectedProjectId), getInventoryMovements(selectedProjectId)])
-    setTransactions((finance.data ?? []).map((item) => ({ id: item.id, title: item.title, client: item.client, productId: item.product_id, quantity: item.quantity, category: item.category, date: item.transaction_date, amount: Number(item.amount), type: item.transaction_type, account: item.account })))
+    setTransactions((finance.data ?? []).map(financialTransactionShape))
     setProducts((catalog.data ?? []).map((item) => ({ id: item.id, name: item.name, sku: item.code, price: Number(item.sale_price) })))
     const all = movements.data ?? []
     setEntries(all.filter((item) => item.movement_type === 'entry').map((item) => ({ id: item.id, productId: item.product_id, quantity: item.quantity, date: item.movement_date })))
@@ -360,7 +378,10 @@ function App() {
   }
 
   const deleteTransaction = async (transaction: Transaction) => {
-    if (!window.confirm('¿Eliminar esta operación? Esta acción no se puede deshacer.')) return
+    const confirmation = transaction.shirtVariantId
+      ? '¿Eliminar esta venta especial? Se devolverán las unidades al inventario de camisetas.'
+      : '¿Eliminar esta operación? Esta acción no se puede deshacer.'
+    if (!window.confirm(confirmation)) return
     if (supabase && selectedProjectId) {
       const result = transaction.type === 'income' ? await deleteSaleTransaction(transaction.id) : await deleteFinancialTransaction(transaction.id)
       if (result.error) { window.alert(friendlyDbError(result.error.message)); return }
@@ -417,7 +438,7 @@ function App() {
       products: loadLocal<Product[]>(storageKeys.products, []),
       entries: loadLocal<Movement[]>(storageKeys.entries, []),
       exits: loadLocal<Movement[]>(storageKeys.exits, []),
-      transactions: loadLocal<Transaction[]>(storageKeys.transactions, []),
+      transactions: loadLocal<Transaction[]>(storageKeys.transactions, []).filter((item) => !item.shirtVariantId),
       agenda: loadLocal<AgendaEvent[]>(storageKeys.agenda, []),
     })
     if (result.error) { window.alert(friendlyDbError(result.error.message)); return }
@@ -442,10 +463,8 @@ function App() {
       <header className="topbar"><div className="breadcrumb"><span>Espacio de trabajo</span><span>/</span><strong>{activeSpecial?.name ?? activeView}</strong></div><div className="top-actions"><button className="icon-button" aria-label="Notificaciones"><Bell size={19} /></button><div className="profile-menu-wrap"><button className="profile-button" onClick={() => { setProfileMenuOpen((value) => !value); setWorkspaceMenuOpen(false) }} aria-expanded={profileMenuOpen}><span className="avatar avatar-small">BF</span><ChevronDown size={15} /></button>{profileMenuOpen && <div className="popover profile-popover"><button className="popover-action" onClick={() => { openView('Configuración'); setProfileMenuOpen(false) }}><Settings size={15} /> Configuración</button><button className="popover-action danger" onClick={async () => { await signOut(); settingsOwnerRef.current = null; setAccountId(null); setSelectedProjectId(null); setIsAuthenticated(false); setPublicScreen('login'); setProfileMenuOpen(false) }}>Cerrar sesión</button></div>}</div></div></header>
       <div className="page-content" data-view={activeView}>
         <div className="view-enter" key={activeSpecial?.id ?? activeView} role="tabpanel" aria-label={activeSpecial?.name ?? activeView}>
-          {activeSpecial && activeSpecial.id === 'camisetas' ? (
-            <CamisetasPage projectId={selectedProjectId!} />
-          ) : activeSpecial ? (
-            <SpecialInventoryPage inventory={activeSpecial} onRename={renameSpecialInventory} onDelete={removeSpecialInventory} />
+          {activeSpecial ? (
+            <CamisetasPage projectId={selectedProjectId!} name={activeSpecial.name} inventoryId={activeSpecial.id} onRename={renameSpecialInventory} />
           ) : null}
           {!activeSpecial && activeView === 'Resumen' && <Dashboard totals={totals} transactions={transactions} products={products} entries={entries} exits={exits} settings={settings} onNew={() => setTransactionModalOpen(true)} onView={openView} />}
           {!activeSpecial && activeView === 'Finanzas' && <FinancePage transactions={transactions} products={products} totals={totals} settings={settings} onNew={() => setTransactionModalOpen(true)} onDelete={deleteTransaction} />}
@@ -455,42 +474,9 @@ function App() {
         </div>
       </div>
     </main>
-    {isTransactionModalOpen && <TransactionModal products={products} settings={settings} onClose={() => setTransactionModalOpen(false)} onSubmit={addTransaction} />}
+    {isTransactionModalOpen && <TransactionModal key={selectedProjectId} projectId={selectedProjectId} products={products} defaultDate={today()} formatAmount={(amount) => formatMoney(amount, settings)} onClose={() => setTransactionModalOpen(false)} onSubmit={addTransaction} />}
     {isProductModalOpen && <ProductModal product={editingProduct} onClose={() => { setProductModalOpen(false); setEditingProduct(null) }} onSubmit={editingProduct ? editProduct : addProduct} />}
   </div>
-}
-
-function SpecialInventoryPage({ inventory, onRename, onDelete }: { inventory: SpecialInventory; onRename: (id: string, name: string) => Promise<void>; onDelete: (id: string) => Promise<void> }) {
-  const [editing, setEditing] = useState(false)
-  const [name, setName] = useState(inventory.name)
-  useEffect(() => { setEditing(false); setName(inventory.name) }, [inventory.id, inventory.name])
-
-  return <>
-    <div className="finance-heading">
-      <p className="eyebrow">Inventario especial</p>
-      {editing ? (
-        <form className="special-rename-form" onSubmit={(event) => { event.preventDefault(); void onRename(inventory.id, name); setEditing(false) }}>
-          <input value={name} onChange={(event) => setName(event.target.value)} autoFocus maxLength={40} aria-label="Nombre del inventario especial" />
-          <button className="primary-button" type="submit"><Save size={14} /> Guardar</button>
-          <button className="cancel-button" type="button" onClick={() => { setName(inventory.name); setEditing(false) }}>Cancelar</button>
-        </form>
-      ) : (
-        <div className="special-title-row">
-          <h1>{inventory.name}</h1>
-          <button className="special-edit-button" aria-label="Editar nombre" title="Editar nombre" onClick={() => { setName(inventory.name); setEditing(true) }}><Edit3 size={15} /></button>
-          <button className="special-delete-button" aria-label="Eliminar inventario especial" title="Eliminar inventario especial" onClick={() => { void onDelete(inventory.id) }}><Trash2 size={15} /></button>
-        </div>
-      )}
-      <p className="subheading">Gestiona este inventario especial.</p>
-    </div>
-    <div className="panel inventory-panel">
-      <div className="no-results">
-        <span className="specials-icon specials-icon-large"><Star size={22} /></span>
-        <strong>{inventory.name}</strong>
-        <span>Aquí irá el contenido de esta categoría. Muy pronto.</span>
-      </div>
-    </div>
-  </>
 }
 
 function useLandingEffects<T extends HTMLElement>() {
@@ -736,7 +722,7 @@ function Dashboard({ totals, transactions, products, entries, exits, settings, o
 function FinancePage({ transactions, products, totals, settings, onNew, onDelete }: { transactions: Transaction[]; products: Product[]; totals: { income: number; expense: number }; settings: Settings; onNew: () => void; onDelete: (transaction: Transaction) => Promise<void> }) {
   const [search, setSearch] = useState(''); const [filter, setFilter] = useState<'all' | TransactionType>('all'); const [category, setCategory] = useState('Todas las categorías')
   const visible = transactions.filter((item) => (filter === 'all' || item.type === filter) && (category === 'Todas las categorías' || item.category === category) && `${item.title} ${item.client} ${item.category}`.toLowerCase().includes(search.toLowerCase()))
-  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h1>Finanzas</h1><p className="subheading">Administra ingresos y gastos reales.</p></div><button className="primary-button" onClick={onNew}><Plus size={18} /> Nueva operación</button></section><section className="finance-summary"><div><span>Ingresos</span><strong className="summary-income">{formatMoney(totals.income, settings)}</strong></div><div><span>Gastos</span><strong className="summary-expense">{formatMoney(totals.expense, settings)}</strong></div><div><span>Balance neto</span><strong>{formatMoney(totals.income - totals.expense, settings)}</strong></div></section><section className="panel finance-table-panel"><div className="panel-heading"><div><h2>Movimientos</h2><p>{visible.length} operaciones encontradas</p></div></div><div className="finance-toolbar"><label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar..." /></label><div className="filter-tabs"><button className={filter === 'all' ? 'selected' : ''} onClick={() => setFilter('all')}>Todos</button><button className={filter === 'income' ? 'selected' : ''} onClick={() => setFilter('income')}>Ingresos</button><button className={filter === 'expense' ? 'selected' : ''} onClick={() => setFilter('expense')}>Gastos</button></div><select value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas las categorías</option><option>Ventas</option><option>Compras</option><option>Servicios</option><option>Marketing</option><option>Gastos</option></select></div><div className="finance-table-wrap"><table className="finance-table"><thead><tr><th>Operación</th><th>Cliente / Proveedor</th><th>Producto y cantidad</th><th>Categoría</th><th>Cuenta</th><th>Fecha</th><th>Tipo</th><th className="align-right">Monto</th><th /></tr></thead><tbody>{visible.map((item) => { const product = item.productId ? products.find((entry) => entry.id === item.productId) : undefined; const isManualIncome = item.type === 'income' && !!product && Math.abs(item.amount - item.quantity * product.price) > 0.005; return <tr key={item.id}><td data-label="Operación"><strong>{item.title}</strong></td><td data-label="Cliente / Proveedor">{item.client}</td><td data-label="Producto">{product ? <><strong>{product.name}</strong><div className="table-secondary">{item.quantity} × {formatMoney(product.price, settings)}{isManualIncome ? ' · monto manual' : ''}</div></> : item.type === 'income' ? <span className="table-secondary">Sin producto asociado</span> : <span className="table-secondary">No aplica</span>}</td><td data-label="Categoría"><span className="category-pill">{item.category}</span></td><td data-label="Cuenta"><span className="account-pill">{item.account}</span></td><td data-label="Fecha">{formatDate(item.date)}</td><td data-label="Tipo"><span className={`type-pill ${item.type}`}>{item.type === 'income' ? 'Ingreso' : 'Gasto'}</span></td><td data-label="Monto" className={`align-right table-amount ${item.type}`}><strong>{item.type === 'income' ? '+' : '-'} {formatMoney(item.amount, settings)}</strong></td><td><button className="delete-product-button" aria-label="Eliminar operación" onClick={() => void onDelete(item)}><Trash2 size={14} /></button></td></tr> })}</tbody></table>{visible.length === 0 && <div className="no-results"><ReceiptText size={23} /><strong>No hay movimientos</strong><span>Registra una operación para comenzar.</span></div>}</div></section></>
+  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h1>Finanzas</h1><p className="subheading">Administra ingresos y gastos reales.</p></div><button className="primary-button" onClick={onNew}><Plus size={18} /> Nueva operación</button></section><section className="finance-summary"><div><span>Ingresos</span><strong className="summary-income">{formatMoney(totals.income, settings)}</strong></div><div><span>Gastos</span><strong className="summary-expense">{formatMoney(totals.expense, settings)}</strong></div><div><span>Balance neto</span><strong>{formatMoney(totals.income - totals.expense, settings)}</strong></div></section><section className="panel finance-table-panel"><div className="panel-heading"><div><h2>Movimientos</h2><p>{visible.length} operaciones encontradas</p></div></div><div className="finance-toolbar"><label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar..." /></label><div className="filter-tabs"><button className={filter === 'all' ? 'selected' : ''} onClick={() => setFilter('all')}>Todos</button><button className={filter === 'income' ? 'selected' : ''} onClick={() => setFilter('income')}>Ingresos</button><button className={filter === 'expense' ? 'selected' : ''} onClick={() => setFilter('expense')}>Gastos</button></div><select value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas las categorías</option><option>Ventas</option><option>Compras</option><option>Servicios</option><option>Marketing</option><option>Gastos</option></select></div><div className="finance-table-wrap"><table className="finance-table"><thead><tr><th>Operación</th><th>Cliente / Proveedor</th><th>Producto y cantidad</th><th>Categoría</th><th>Cuenta</th><th>Fecha</th><th>Tipo</th><th className="align-right">Monto</th><th /></tr></thead><tbody>{visible.map((item) => { const product = item.productId ? products.find((entry) => entry.id === item.productId) : undefined; const isManualIncome = item.type === 'income' && !!product && Math.abs(item.amount - item.quantity * product.price) > 0.005; return <tr key={item.id}><td data-label="Operación"><strong>{item.title}</strong></td><td data-label="Cliente / Proveedor">{item.client}</td><td data-label="Producto">{product ? <><strong>{product.name}</strong><div className="table-secondary">{item.quantity} × {formatMoney(product.price, settings)}{isManualIncome ? ' · monto manual' : ''}</div></> : item.shirtVariantId ? <span className="table-secondary">{item.quantity} ud. de camisetas</span> : item.type === 'income' ? <span className="table-secondary">Sin producto asociado</span> : <span className="table-secondary">No aplica</span>}</td><td data-label="Categoría"><span className="category-pill">{item.category}</span></td><td data-label="Cuenta"><span className="account-pill">{item.account}</span></td><td data-label="Fecha">{formatDate(item.date)}</td><td data-label="Tipo"><span className={`type-pill ${item.type}`}>{item.shirtVariantId ? 'Ingreso especial' : item.type === 'income' ? 'Ingreso' : 'Gasto'}</span></td><td data-label="Monto" className={`align-right table-amount ${item.type}`}><strong>{item.type === 'income' ? '+' : '-'} {formatMoney(item.amount, settings)}</strong></td><td><button className="delete-product-button" aria-label="Eliminar operación" onClick={() => void onDelete(item)}><Trash2 size={14} /></button></td></tr> })}</tbody></table>{visible.length === 0 && <div className="no-results"><ReceiptText size={23} /><strong>No hay movimientos</strong><span>Registra una operación para comenzar.</span></div>}</div></section></>
 }
 
 function InventoryPage({ projectId, products, entries, exits, setEntries, setExits, settings, onAddProduct, onEditProduct, onDeleteProduct }: { projectId: string | null; products: Product[]; entries: Movement[]; exits: Movement[]; setEntries: (value: Movement[]) => void; setExits: (value: Movement[]) => void; settings: Settings; onAddProduct: () => void; onEditProduct: (product: Product) => void; onDeleteProduct: (product: Product) => Promise<void> }) {
@@ -791,21 +777,6 @@ function SettingsPage({ settings, onMigrate, onSaveSettings }: { settings: Setti
     setSaved(true); window.setTimeout(() => setSaved(false), 2600)
   }
   return <><section className="welcome-row settings-heading"><div><p className="eyebrow">PREFERENCIAS DEL ESPACIO</p><h1>Configuración</h1><p className="subheading">Personaliza la información de tu negocio.</p></div></section><form className="settings-layout" onSubmit={save}><div className="settings-main"><section className="panel settings-section"><div className="settings-section-heading"><h2>Información del negocio</h2></div><div className="settings-form-grid"><label>Nombre del negocio<input value={draft.businessName} onChange={(event) => update('businessName', event.target.value)} /></label><label>Responsable<input value={draft.ownerName} onChange={(event) => update('ownerName', event.target.value)} /></label><label>Correo<input type="email" value={draft.email} onChange={(event) => update('email', event.target.value)} /></label><label>Teléfono<input value={draft.phone} onChange={(event) => update('phone', event.target.value)} /></label></div></section><section className="panel settings-section"><div className="settings-section-heading"><h2>Preferencias regionales</h2></div><div className="settings-form-grid"><label>Moneda<select value={draft.currency} onChange={(event) => update('currency', event.target.value)}><option>USD - Dólar estadounidense</option><option>ARS - Peso argentino</option><option>COP - Peso colombiano</option><option>EUR - Euro</option></select></label><label>Zona horaria<select value={draft.timezone} onChange={(event) => update('timezone', event.target.value)}><option>GMT-3 · Buenos Aires</option><option>GMT-5 · Bogotá</option><option>GMT-4 · Caracas</option><option>GMT-4 · Santiago</option></select></label></div></section></div><aside className="settings-side"><section className="panel settings-section"><h2>Migración segura</h2><p>Importa una copia de los datos locales sin borrarlos.</p><button type="button" className="primary-button" onClick={() => void onMigrate()}>Importar datos locales</button></section><section className="panel settings-section"><div className="switch-row"><span><strong>Recordatorios</strong><small>Mostrar avisos de agenda</small></span><label><input type="checkbox" checked={draft.reminders} onChange={(event) => update('reminders', event.target.checked)} /><i /></label></div></section><button type="submit" className="primary-button" disabled={saving}><Save size={17} /> {saving ? 'Guardando…' : 'Guardar cambios'}</button>{saved && <p className="auth-message">Configuración guardada para tu cuenta. Se aplicará cada vez que inicies sesión.</p>}{saveMessage && <p className="auth-message settings-save-message">{saveMessage}</p>}</aside></form></>
-}
-
-type TransactionMode = 'income' | 'simpleIncome' | 'expense'
-
-function TransactionModal({ products, settings, onClose, onSubmit }: { products: Product[]; settings: Settings; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
-  const [mode, setMode] = useState<TransactionMode>('income')
-  const [selectedProductId, setSelectedProductId] = useState(products[0]?.id ?? '')
-  const [quantity, setQuantity] = useState(1)
-  const [amountValue, setAmountValue] = useState('')
-  const selectedProduct = products.find((product) => product.id === selectedProductId)
-  const manualAmount = Number(amountValue) || 0
-  const finalAmount = mode === 'income' ? quantity * (selectedProduct?.price ?? 0) : manualAmount
-  const modeIndex = mode === 'income' ? 0 : mode === 'simpleIncome' ? 1 : 2
-  const accountField = <label>Cuenta<select name="account" defaultValue="Efectivo"><option>Efectivo</option><option>Nequi</option><option>Banco</option></select></label>
-  return <div className="modal-backdrop transaction-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal transaction-modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><p className="eyebrow">NUEVO MOVIMIENTO</p><h2>Registrar operación</h2></div><button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></div><form onSubmit={onSubmit}><input type="hidden" name="mode" value={mode} /><input type="hidden" name="type" value={mode === 'expense' ? 'expense' : 'income'} /><div className={`mode-toggle ${mode === 'expense' ? 'expense' : ''}`} role="group" aria-label="Tipo de operación"><span className="mode-toggle-indicator" style={{ transform: `translateX(${modeIndex * 100}%)` }} /><button type="button" className={mode === 'income' ? 'active' : ''} aria-pressed={mode === 'income'} onClick={() => setMode('income')}>Ingreso</button><button type="button" className={mode === 'simpleIncome' ? 'active' : ''} aria-pressed={mode === 'simpleIncome'} onClick={() => setMode('simpleIncome')}>Ingreso simple</button><button type="button" className={mode === 'expense' ? 'active' : ''} aria-pressed={mode === 'expense'} onClick={() => setMode('expense')}>Gasto</button></div><div className={`transaction-fields mode-${mode}`} key={mode}>{mode === 'expense' ? <><input type="hidden" name="quantity" value="1" /><input type="hidden" name="account" value="Efectivo" /><div className="form-row"><label>Descripción<input name="title" required placeholder="¿En qué se gastó?" /></label><label>Fecha<input name="date" type="date" defaultValue={today()} required /></label></div><div className="form-row"><label>Monto<input name="amount" type="number" min="0.01" step="0.01" required value={amountValue} onChange={(event) => setAmountValue(event.target.value)} /></label><label>Proveedor<input name="client" placeholder="Nombre del proveedor" /></label></div><label>Categoría<select name="category" defaultValue="Gastos"><option>Gastos</option><option>Compras</option><option>Servicios</option><option>Marketing</option></select></label></> : <><input type="hidden" name="title" value={selectedProduct ? `${selectedProduct.name} × ${quantity}` : 'Ingreso'} /><div className="form-row"><label>Cliente<input name="client" required placeholder="Nombre del cliente" /></label><label>Fecha<input name="date" type="date" defaultValue={today()} required /></label></div><div className="form-row"><label>Producto<select name="productId" required value={selectedProductId} onChange={(event) => setSelectedProductId(event.target.value)} disabled={products.length === 0}>{products.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · {formatMoney(product.price, settings)}</option>)}</select></label><label>Cantidad<input name="quantity" type="number" min="1" step="1" required value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></label></div>{products.length === 0 && <p className="transaction-warning">Primero agrega un producto en Inventario para registrar un ingreso.</p>}<div className="form-row"><label>Categoría<select name="category" defaultValue="Ventas"><option>Ventas</option><option>Servicios</option><option>Marketing</option></select></label>{accountField}</div>{mode === 'simpleIncome' && <label>Monto final<input name="amount" type="number" min="0.01" step="0.01" required value={amountValue} onChange={(event) => setAmountValue(event.target.value)} placeholder="Valor final a cobrar" /></label>}</>}<div className="transaction-preview" aria-live="polite"><span>{mode === 'income' ? 'Valor final calculado' : mode === 'simpleIncome' ? 'Monto final (manual)' : 'Monto del gasto'}</span><strong className={mode === 'expense' ? 'amount-expense' : 'amount-income'}>{mode === 'expense' ? '-' : '+'}{formatMoney(finalAmount, settings)}</strong><small>{mode === 'income' && selectedProduct ? `${quantity} × ${formatMoney(selectedProduct.price, settings)} por unidad · respeta el stock` : mode === 'simpleIncome' ? 'El monto que escribas es el valor final: no se multiplica por el precio del producto. Ideal para descuentos o propinas.' : 'Este valor se registrará como gasto.'}</small></div></div><div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button" disabled={mode !== 'expense' && products.length === 0}>{mode === 'income' ? 'Guardar ingreso' : mode === 'simpleIncome' ? 'Guardar ingreso simple' : 'Guardar gasto'}</button></div></form></section></div>
 }
 
 function ProductModal({ product, onClose, onSubmit }: { product: Product | null; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {

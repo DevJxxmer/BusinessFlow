@@ -41,6 +41,12 @@ La estructura inicial de Supabase está en `supabase/schema.sql` e incluye proye
 
 No incluir claves privadas ni el `service_role` en el frontend.
 
+### Inventario de camisetas e ingreso especial
+
+Después del esquema base, aplica las migraciones pendientes en orden: `20261218_add_shirts_inventory.sql`, `20261219_atomic_shirt_stock.sql`, `20261220_shirt_sizes_and_colors.sql` y `20261221_shirt_sale_transactions.sql`. Si el inventario especial ya funciona en tu proyecto, aplica solo las que falten. No vuelvas a ejecutar las migraciones ya aplicadas.
+
+En **Finanzas → Nueva operación → Ingreso especial** puedes seleccionar la referencia, talla y color, indicar la cantidad y registrar el importe total cobrado. La venta y la salida de stock se guardan juntas. Si eliminas la venta desde Finanzas, las unidades vuelven a la misma variante y queda una entrada de anulación en su historial. No se puede borrar una variante mientras tenga ventas asociadas. Esta función requiere Supabase; no usa el almacenamiento local.
+
 ## Stack
 
 React 19, TypeScript, Vite, Lucide React y CSS responsive. Los datos actuales son demostrativos y todavía no se guardan en una base de datos.

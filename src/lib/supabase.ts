@@ -78,9 +78,46 @@ export async function createInventoryMovement(projectId: string, movement: { pro
   return supabase.from('inventory_movements').insert({ project_id: projectId, ...movement }).select('id, product_id, movement_type, quantity, movement_date').single()
 }
 
+export type FinancialTransactionRow = {
+  id: string
+  title: string
+  client: string
+  product_id: string | null
+  shirt_variant_id?: string | null
+  quantity: number
+  category: string
+  transaction_date: string
+  amount: number
+  transaction_type: 'income' | 'expense'
+  account: string
+}
+
 export async function getFinancialTransactions(projectId: string) {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
-  return supabase.from('financial_transactions').select('id, title, client, product_id, quantity, category, transaction_date, amount, transaction_type, account').eq('project_id', projectId).order('transaction_date', { ascending: false })
+  // Las operaciones normales también se pueden leer antes de aplicar la migración de camisetas.
+  return supabase.from('financial_transactions').select('*').eq('project_id', projectId)
+    .order('transaction_date', { ascending: false }).returns<FinancialTransactionRow[]>()
+}
+
+export async function createShirtSaleTransaction(projectId: string, sale: {
+  variant_id: string
+  client: string
+  quantity: number
+  transaction_date: string
+  amount: number
+  account: string
+}) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const { data, error } = await supabase.rpc('create_shirt_sale_transaction', {
+    p_project_id: projectId,
+    p_variant_id: sale.variant_id,
+    p_client: sale.client,
+    p_quantity: sale.quantity,
+    p_transaction_date: sale.transaction_date,
+    p_amount: sale.amount,
+    p_account: sale.account,
+  })
+  return { data: data as FinancialTransactionRow | null, error }
 }
 
 export async function deleteFinancialTransaction(id: number | string) {
@@ -321,22 +358,22 @@ export async function applyShirtMovements(projectId: string, movements: ShirtMov
   return { data, error: null }
 }
 
-// Función para obtener stock consolidado por referencia
-export async function getShirtReferenceStock(projectId: string) {
+type ShirtSaleVariant = Pick<ShirtVariant, 'id' | 'reference_id' | 'size' | 'stock'> & { color: { name: string } | null }
+type ShirtSaleCatalog = { references: Pick<ShirtReference, 'id' | 'name'>[]; variants: ShirtSaleVariant[] }
+
+export async function getShirtReferenceStock(projectId: string): Promise<
+  { data: ShirtSaleCatalog; error: null } | { data: null; error: Error }
+> {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
-  const { data: references } = await getShirtReferences(projectId)
-  if (!references) return { data: null, error: new Error('No se pudieron cargar referencias') }
+  const { data: references, error: referenceError } = await supabase.from('shirt_references')
+    .select('id, name').eq('project_id', projectId).order('name')
+  if (referenceError) return { data: null, error: referenceError }
+  if (!references.length) return { data: { references, variants: [] }, error: null }
 
-  const { data: variants } = await supabase
-    .from('shirt_variants')
-    .select(`
-      reference_id,
-      size,
-      stock,
-      color_id,
-      color:shirt_colors(id, name, hex_code)
-    `)
-    .in('reference_id', references.map(r => r.id))
-
-  return { data: { references, variants: variants ?? [] }, error: null }
+  const { data: variants, error: variantError } = await supabase.from('shirt_variants')
+    .select('id, reference_id, size, stock, color:shirt_colors(name), reference:shirt_references!inner(project_id)')
+    .eq('reference.project_id', projectId).gt('stock', 0).order('size')
+    .returns<ShirtSaleVariant[]>()
+  if (variantError) return { data: null, error: variantError }
+  return { data: { references, variants }, error: null }
 }
