@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowRight, ArrowUpRight, Bell, CalendarDays, ChevronDown, CircleDollarSign,
+  ArrowRight, ArrowUpRight, Bell, CalendarDays, Check, ChevronDown, CircleDollarSign,
   CircleHelp, CreditCard, Edit3, LayoutDashboard, LockKeyhole, Mail,
   MapPin, Package, PackageMinus, PackagePlus, Pipette, Plus, ReceiptText, Search, Settings, Save, Sparkles, Star, SwatchBook, Tag, Trash2,
   TrendingUp, UserPlus, UserRound, WalletCards, X,
@@ -943,7 +943,7 @@ function FinancePage({ transactions, products, totals, settings, onNew, onDelete
 
 function InventoryPage({ projectId, products, entries, exits, setEntries, setExits, settings, onAddProduct, onEditProduct, onDeleteProduct }: { projectId: string | null; products: Product[]; entries: Movement[]; exits: Movement[]; setEntries: (value: Movement[]) => void; setExits: (value: Movement[]) => void; settings: Settings; onAddProduct: () => void; onEditProduct: (product: Product) => void; onDeleteProduct: (product: Product) => Promise<void> }) {
   const [tab, setTab] = useState<'products' | 'entries' | 'exits' | 'stock'>('products'); const [search, setSearch] = useState(''); const [movementModal, setMovementModal] = useState<'entry' | 'exit' | null>(null); const [movementChoiceOpen, setMovementChoiceOpen] = useState(false); const [movementOrder, setMovementOrder] = useState<'fecha-desc' | 'fecha-asc' | 'cantidad-desc' | 'cantidad-asc' | 'producto-asc'>('fecha-desc')
-  const visible = products.filter((product) => `${product.name} ${product.sku}`.toLowerCase().includes(search.toLowerCase()))
+  const visible = products.filter((product) => `${product.name} ${product.sku}`.toLowerCase().includes(search.toLowerCase())).sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true, sensitivity: 'base' }))
   const stockFor = (id: string) => entries.filter((item) => item.productId === id).reduce((sum, item) => sum + item.quantity, 0) - exits.filter((item) => item.productId === id).reduce((sum, item) => sum + item.quantity, 0)
   const addMovement = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const form = new FormData(event.currentTarget); const productId = String(form.get('productId')); const quantity = Number(form.get('quantity')); const date = String(form.get('date'))
@@ -960,7 +960,27 @@ function InventoryPage({ projectId, products, entries, exits, setEntries, setExi
     }
     setMovementModal(null)
   }
-  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL DE INVENTARIO</p><h1>Inventario</h1><p className="subheading">Organiza productos y existencias reales.</p></div><button className="primary-button" onClick={() => tab === 'products' ? onAddProduct() : setMovementChoiceOpen(true)}><Plus size={18} /> {tab === 'products' ? 'Añadir producto' : 'Registrar movimiento'}</button></section><div className="inventory-tabs"><button className={tab === 'products' ? 'selected' : ''} onClick={() => setTab('products')}>Productos</button><button className={tab === 'entries' ? 'selected' : ''} onClick={() => setTab('entries')}>Entradas</button><button className={tab === 'exits' ? 'selected' : ''} onClick={() => setTab('exits')}>Salidas</button><button className={tab === 'stock' ? 'selected' : ''} onClick={() => setTab('stock')}>Stock</button></div>{tab === 'products' ? <section className="panel inventory-panel"><div className="panel-heading"><div><h2>Productos</h2><p>{visible.length} productos encontrados</p></div><label className="search-field inventory-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nombre o código" /></label></div><div className="product-grid">{visible.map((product) => { const stock = stockFor(product.id); return <article className="product-card" key={product.id}><div className="product-card-top"><span className="product-avatar"><Package size={18} /></span><div><button className="edit-product-button" aria-label="Editar producto" onClick={() => onEditProduct(product)}><Edit3 size={14} /></button><button className="delete-product-button" aria-label="Eliminar producto" onClick={() => void onDeleteProduct(product)}><Trash2 size={14} /></button></div></div><h3>{product.name}</h3><p>{product.sku}</p><strong>{formatMoney(product.price, settings)}</strong><span className={`stock-note ${stock < 0 ? 'stock-note-negative' : stock === 0 ? 'stock-note-empty' : 'stock-note-ok'}`}>{stock} unidades en stock</span></article> })}</div></section> : tab === 'stock' ? <StockTable products={products} entries={entries} exits={exits} /> : (() => {
+  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL DE INVENTARIO</p><h1>Inventario</h1><p className="subheading">Organiza productos y existencias reales.</p></div><button className="primary-button" onClick={() => tab === 'products' ? onAddProduct() : setMovementChoiceOpen(true)}><Plus size={18} /> {tab === 'products' ? 'Añadir producto' : 'Registrar movimiento'}</button></section><div className="inventory-tabs"><button className={tab === 'products' ? 'selected' : ''} onClick={() => setTab('products')}>Productos</button><button className={tab === 'entries' ? 'selected' : ''} onClick={() => setTab('entries')}>Entradas</button><button className={tab === 'exits' ? 'selected' : ''} onClick={() => setTab('exits')}>Salidas</button><button className={tab === 'stock' ? 'selected' : ''} onClick={() => setTab('stock')}>Stock</button></div>{tab === 'products' ? <section className="panel inventory-panel"><div className="panel-heading"><div><h2>Productos</h2><p>{visible.length} productos encontrados</p></div><label className="search-field inventory-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nombre o código" /></label></div><div className="product-grid">{visible.map((product) => {
+            const stock = stockFor(product.id);
+            const variants = product.variants ?? [];
+            const hasVariants = product.hasVariants && variants.length > 0;
+            const totalVariantStock = hasVariants
+              ? variants.reduce((sum, variant) => sum + stockFor(variant.id), 0)
+              : stock;
+            return (
+              <article className="product-card" key={product.id}>
+                {hasVariants ? (
+                  <>
+                    <div className="product-card-top"><span className="product-avatar"><Package size={18} /></span><div><button className="edit-product-button" aria-label="Editar producto" onClick={() => onEditProduct(product)}><Edit3 size={14} /></button><button className="delete-product-button" aria-label="Eliminar producto" onClick={() => void onDeleteProduct(product)}><Trash2 size={14} /></button></div></div><h3>{product.name}</h3><p>{product.sku}</p><span className={`stock-note ${totalVariantStock < 0 ? 'stock-note-negative' : totalVariantStock === 0 ? 'stock-note-empty' : 'stock-note-ok'}`}>{totalVariantStock} unidades en stock</span>
+                  </>
+                ) : (
+                  <>
+                    <div className="product-card-top"><span className="product-avatar"><Package size={18} /></span><div><button className="edit-product-button" aria-label="Editar producto" onClick={() => onEditProduct(product)}><Edit3 size={14} /></button><button className="delete-product-button" aria-label="Eliminar producto" onClick={() => void onDeleteProduct(product)}><Trash2 size={14} /></button></div></div><h3>{product.name}</h3><p>{product.sku}</p><strong>{formatMoney(product.price, settings)}</strong><span className={`stock-note ${stock < 0 ? 'stock-note-negative' : stock === 0 ? 'stock-note-empty' : 'stock-note-ok'}`}>{stock} unidades en stock</span>
+                  </>
+                )}
+              </article>
+            );
+          })}</div></section> : tab === 'stock' ? <StockTable products={products} entries={entries} exits={exits} /> : (() => {
   const movements = tab === 'entries' ? entries : exits
   const orderedMovements = movements.slice().sort((a, b) => {
     if (movementOrder === 'fecha-desc') return new Date(b.date).getTime() - new Date(a.date).getTime()
@@ -1011,7 +1031,7 @@ export function StockTable({ products, entries, exits }: { products: Product[]; 
             </tr>
           </thead>
           <tbody>
-            {[...products].sort((a, b) => b.sku.localeCompare(a.sku, undefined, { numeric: true })).map((product) => {
+            {[...products].sort((a, b) => a.sku.localeCompare(b.sku, undefined, { numeric: true, sensitivity: 'base' })).map((product) => {
               const variants = (product.hasVariants ? product.variants ?? [] : []).map((variant) => ({
                 ...variant, ...(quantities.get(variant.id) ?? empty),
               }))
@@ -1157,7 +1177,7 @@ function ProductModal({ product, editingVariant, settings, onClose, onSubmit }: 
           <label>Nombre del producto<input name="name" required defaultValue={product?.name ?? ''} /></label>
           <div className="form-row">
             <label>SKU<input name="sku" required defaultValue={product?.sku ?? ''} /></label>
-            <label>Precio por unidad<input name="price" type="number" min="0.01" step="0.01" required defaultValue={product?.price ?? ''} /></label>
+            <label>Precio por unidad<input name="price" type="number" min="0.01" step="0.01" disabled={variantMode} defaultValue={product?.price ?? ''} /></label>
           </div>
           <section className="variants-section">
             {/* Botón desplegable llamado "Variante" */}
@@ -1253,15 +1273,60 @@ function MovementChoiceModal({ onClose, onSelect }: { onClose: () => void; onSel
   return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal movement-choice-modal" role="dialog" aria-modal="true" aria-labelledby="movement-choice-title"><div className="modal-heading"><div><p className="eyebrow">INVENTARIO</p><h2 id="movement-choice-title">Registrar movimiento</h2></div><button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></div><div className="movement-choice-options"><button type="button" className="movement-choice-option entry" onClick={() => onSelect('entry')}><PackagePlus size={22} /><span><strong>Registrar Entrada</strong><small>Suma unidades al stock</small></span></button><button type="button" className="movement-choice-option exit" onClick={() => onSelect('exit')}><PackageMinus size={22} /><span><strong>Registrar Salida</strong><small>Resta unidades del stock</small></span></button></div><div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button></div></section></div>, document.body)
 }
 
+function ProductSelector({ options, value, onChange }: { options: { id: string; label: string }[]; value: string | undefined; onChange: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+  const selected = options.find((o) => o.id === value)
+  useEffect(() => {
+    const onClickOutside = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onClickOutside)
+    return () => document.removeEventListener('mousedown', onClickOutside)
+  }, [])
+  return (
+    <div className="product-selector" ref={containerRef} onClick={(event) => event.stopPropagation()}>
+      <button
+        type="button"
+        className={`product-selector-trigger ${open ? 'open' : ''}`}
+        onClick={() => setOpen((current) => !current)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label="Seleccionar producto"
+      >
+        <span className="product-selector-value">{selected ? selected.label : 'Seleccionar producto'}</span>
+        <ChevronDown size={14} className="product-selector-arrow" />
+      </button>
+      {open && (
+        <ul className="product-selector-list" role="listbox">
+          {options.map((option) => (
+            <li
+              key={option.id}
+              role="option"
+              className={`product-selector-option ${option.id === value ? 'selected' : ''}`}
+              onClick={() => { onChange(option.id); setOpen(false) }}
+              aria-selected={option.id === value}
+            >
+              {option.label}
+              {option.id === value && <Check size={14} className="product-selector-check" />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
 function MovementModal({ type, products, onClose, onSubmit }: { type: 'entry' | 'exit'; products: Product[]; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   // Portal al body: el backdrop fixed queda anclado al viewport y no se desplaza con el scroll de la lista.
   const options = products.flatMap((product) => {
     if (product.hasVariants && product.variants?.length) {
-      return product.variants.map((variant) => ({ id: variant.id, label: `${variant.sku} · ${product.name} (${variant.color})` }))
+      return product.variants.map((variant) => ({ id: variant.id, label: `${variant.sku} - ${product.name}${variant.color ? ` (${variant.color})` : ''}` }))
     }
-    return [{ id: product.id, label: `${product.sku} · ${product.name}` }]
-  })
-  return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><p className="eyebrow">INVENTARIO</p><h2>Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</h2></div><button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></div><form onSubmit={onSubmit}><label>Producto<select name="productId" defaultValue={options[0]?.id} required>{options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label><div className="form-row"><label>Cantidad<input name="quantity" type="number" min="1" required /></label><label>Fecha<input name="date" type="date" defaultValue={today()} required /></label></div><div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button">Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</button></div></form></section></div>, document.body)
+    return [{ id: product.id, label: `${product.sku} - ${product.name}` }]
+  }).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }))
+  const [selectedProductId, setSelectedProductId] = useState<string>(options[0]?.id ?? '')
+  return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><p className="eyebrow">INVENTARIO</p><h2>Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</h2></div><button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></div><form onSubmit={onSubmit}><label>Producto<div className="product-selector-wrap"><ProductSelector options={options} value={selectedProductId} onChange={setSelectedProductId} /><input type="hidden" name="productId" value={selectedProductId} /></div></label><div className="form-row"><label>Cantidad<input name="quantity" type="number" min="1" required /></label><label>Fecha<input name="date" type="date" defaultValue={today()} required /></label></div><div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button">Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</button></div></form></section></div>, document.body)
 }
 
 export default App

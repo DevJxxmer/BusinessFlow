@@ -906,3 +906,22 @@ th{color:#7d9cc4}
 
 /* Ocultar input de tipo file si aplica en algún formulario oculto */
 .visually-hidden{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* Select estético para elegir producto en registro de movimientos */
+.product-selector{position:relative;display:inline-block;width:100%}
+.product-selector-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border:1px solid var(--line);border-radius:10px;background:var(--paper);color:var(--ink);font:inherit;font-size:14px;font-weight:500;cursor:pointer;transition:border-color .15s,box-shadow .15s}
+.product-selector-trigger:hover{border-color:var(--deep)}
+.product-selector-trigger:focus-visible{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(78,174,120,.15)}
+.product-selector-trigger.open{border-color:var(--deep);box-shadow:0 0 0 3px rgba(24,60,52,.08);border-bottom-left-radius:0;border-bottom-right-radius:0}
+.product-selector-value{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.product-selector-arrow{color:var(--muted);transition:transform .2s ease}
+.product-selector-trigger.open .product-selector-arrow{transform:rotate(180deg)}
+.product-selector-list{position:absolute;top:100%;left:0;right:0;margin:4px 0 0;padding:0;border:1px solid var(--line);border-top:0;border-radius:0 0 10px 10px;background:var(--white);box-shadow:0 10px 25px rgba(0,0,0,.08);z-index:50;max-height:260px;overflow-y:auto;list-style:none}
+.product-selector-option{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;color:var(--ink);font-size:14px;cursor:pointer;transition:background .15s,border-color .15s;border-bottom:1px solid var(--line)}
+.product-selector-option:last-child{border-bottom:none}
+.product-selector-option:hover{background:rgba(78,174,120,.08)}
+.product-selector-option.selected{background:var(--deep);color:#fff;border-color:transparent}
+.product-selector-check{color:var(--mint)}
+.product-selector-trigger.open{border-color:var(--deep);box-shadow:0 0 0 3px rgba(24,60,52,.08);border-bottom-left-radius:0;border-bottom-right-radius:0}
+.product-selector-trigger:focus-visible{outline:none;border-color:var(--green);box-shadow:0 0 0 3px rgba(78,174,120,.20)}
+.product-selector-wrap{display:flex;flex-direction:column;gap:6px}
