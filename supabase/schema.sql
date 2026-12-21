@@ -116,15 +116,38 @@ create index if not exists sale_items_project_idx on public.sale_items(project_i
 
 alter table public.sale_items enable row level security;
 
-create policy "members can read sale items" on public.sale_items
-  for select using (public.is_project_member(project_id));
-create policy "members can create sale items" on public.sale_items
-  for insert with check (public.is_project_member(project_id));
-create policy "admins can update sale items" on public.sale_items
-  for update using (public.is_project_admin(project_id))
-  with check (public.is_project_admin(project_id));
-create policy "admins can delete sale items" on public.sale_items
-  for delete using (public.is_project_admin(project_id));
+do $$
+begin
+  if not exists (select 1 from pg_policies where tablename = 'sale_items' and schemaname = 'public' and policyname = 'members can read sale items') then
+    create policy "members can read sale items" on public.sale_items
+      for select using (public.is_project_member(project_id));
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from pg_policies where tablename = 'sale_items' and schemaname = 'public' and policyname = 'members can create sale items') then
+    create policy "members can create sale items" on public.sale_items
+      for insert with check (public.is_project_member(project_id));
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from pg_policies where tablename = 'sale_items' and schemaname = 'public' and policyname = 'admins can update sale items') then
+    create policy "admins can update sale items" on public.sale_items
+      for update using (public.is_project_admin(project_id))
+      with check (public.is_project_admin(project_id));
+  end if;
+end $$;
+
+do $$
+begin
+  if not exists (select 1 from pg_policies where tablename = 'sale_items' and schemaname = 'public' and policyname = 'admins can delete sale items') then
+    create policy "admins can delete sale items" on public.sale_items
+      for delete using (public.is_project_admin(project_id));
+  end if;
+end $$;
 
 create table if not exists public.agenda_events (
   id uuid primary key default gen_random_uuid(),
