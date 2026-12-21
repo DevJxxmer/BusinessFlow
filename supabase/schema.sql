@@ -48,8 +48,26 @@ create table if not exists public.products (
   name text not null,
   sale_price numeric(14, 2) not null check (sale_price > 0),
   active boolean not null default true,
+  parent_product_id uuid references public.products(id) on delete cascade,
+  variant_color text,
+  variant_position integer,
+  check (
+    (parent_product_id is null and variant_color is null and variant_position is null)
+    or (parent_product_id is not null and variant_color is not null and variant_position is not null)
+  ),
   created_at timestamptz not null default now()
 );
+
+-- Las variantes de color son referencias hijas de un producto principal: comparten
+-- el proyecto, tienen UUID propio (para conservar la FK de inventory_movements y el
+-- historial de movimientos) y un código SKU derivado del padre (p. ej. M1.1).
+alter table if exists public.products
+  add column if not exists parent_product_id uuid references public.products(id) on delete cascade,
+  add column if not exists variant_color text,
+  add column if not exists variant_position integer;
+
+create index if not exists products_variants_by_parent_idx
+  on public.products (parent_product_id, variant_position) where parent_product_id is not null;
 
 -- La unicidad del código solo aplica a productos activos:
 -- un producto eliminado (soft delete con active = false) libera su código.
@@ -80,6 +98,33 @@ create table if not exists public.financial_transactions (
   transaction_date date not null default current_date,
   created_at timestamptz not null default now()
 );
+
+create table if not exists public.sale_items (
+  id uuid primary key default gen_random_uuid(),
+  project_id uuid not null references public.projects(id) on delete cascade,
+  transaction_id uuid not null references public.financial_transactions(id) on delete cascade,
+  product_id uuid references public.products(id) on delete set null,
+  variant_color text,
+  quantity integer not null check (quantity > 0),
+  unit_price numeric(14, 2) not null check (unit_price > 0),
+  subtotal numeric(14, 2) not null check (subtotal >= 0),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists sale_items_transaction_idx on public.sale_items(transaction_id);
+create index if not exists sale_items_project_idx on public.sale_items(project_id);
+
+alter table public.sale_items enable row level security;
+
+create policy "members can read sale items" on public.sale_items
+  for select using (public.is_project_member(project_id));
+create policy "members can create sale items" on public.sale_items
+  for insert with check (public.is_project_member(project_id));
+create policy "admins can update sale items" on public.sale_items
+  for update using (public.is_project_admin(project_id))
+  with check (public.is_project_admin(project_id));
+create policy "admins can delete sale items" on public.sale_items
+  for delete using (public.is_project_admin(project_id));
 
 create table if not exists public.agenda_events (
   id uuid primary key default gen_random_uuid(),
@@ -316,7 +361,9 @@ begin
   for v_product in select * from jsonb_array_elements(coalesce(p_payload->'products', '[]'::jsonb)) loop
     select id into v_product_id
     from public.products
-    where project_id = target_project_id and lower(code) = lower(trim(v_product->>'sku'))
+    where project_id = target_project_id
+      and parent_product_id is null
+      and lower(code) = lower(trim(v_product->>'sku'))
     limit 1;
 
     if v_product_id is null then
@@ -395,5 +442,262 @@ begin
 end;
 $$;
 
+create or replace function public.save_catalog_product(
+  p_project_id uuid,
+  p_product_id uuid,
+  p_code text,
+  p_name text,
+  p_sale_price numeric,
+  p_variants jsonb
+)
+returns setof public.products
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_parent_id uuid;
+  v_rec public.products%rowtype;
+  v_variant jsonb;
+  v_id text;
+  v_color text;
+  v_price numeric;
+  v_position integer := 0;
+  v_sku text;
+begin
+  if not public.is_project_member(p_project_id) then
+    raise exception 'No tienes acceso a este proyecto';
+  end if;
+
+  -- Al editar, la referencia debe existir, pertenecer al proyecto y ser un producto principal.
+  if p_product_id is not null then
+    select id into v_parent_id
+    from public.products
+    where id = p_product_id and project_id = p_project_id and parent_product_id is null
+    for update;
+    if v_parent_id is null then
+      raise exception 'La referencia no existe o no es un producto principal.';
+    end if;
+  end if;
+
+  -- Upsert del producto principal.
+  if v_parent_id is null then
+    insert into public.products(project_id, code, name, sale_price, active, parent_product_id)
+    values (p_project_id, p_code, p_name, greatest(p_sale_price, 0.01), true, null)
+    returning * into v_rec;
+  else
+    update public.products
+    set code = p_code, name = p_name, sale_price = greatest(p_sale_price, 0.01), active = true
+    where id = v_parent_id
+    returning * into v_rec;
+  end if;
+
+  -- Se desactivan primero las variantes activas para evitar colisiones transitorias
+  -- del índice parcial (project_id, code) while se renumeran los SKU (M1.1, M1.2…).
+  update public.products
+  set active = false
+  where parent_product_id = v_rec.id and active;
+
+  if p_variants is not null and jsonb_typeof(p_variants) = 'array' then
+    for v_variant in select * from jsonb_array_elements(p_variants) loop
+      v_id := nullif(trim(coalesce(v_variant->>'id', '')), '');
+      v_color := trim(v_variant->>'color');
+      v_price := greatest(coalesce((v_variant->>'price')::numeric, 0.01), 0.01);
+      v_position := v_position + 1;
+      v_sku := p_code || '.' || v_position;
+
+      if v_id is not null and v_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+        -- Reutiliza la variante existente: conserva su UUID y el historial de movimientos.
+        update public.products
+        set variant_color = v_color, sale_price = v_price,
+            variant_position = v_position, code = v_sku, active = true
+        where id = v_id::uuid and parent_product_id = v_rec.id;
+      else
+        insert into public.products(project_id, code, name, sale_price, active,
+                                    parent_product_id, variant_color, variant_position)
+        values (p_project_id, v_sku, p_name, v_price, true, v_rec.id, v_color, v_position);
+      end if;
+    end loop;
+  end if;
+
+  return query
+  select * from public.products
+  where (id = v_rec.id or parent_product_id = v_rec.id)
+    and project_id = p_project_id and active
+  order by case when parent_product_id is null then 0 else 1 end,
+           variant_position nulls last, created_at;
+end;
+$$;
+
+create or replace function public.archive_catalog_product(
+  p_project_id uuid,
+  p_product_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_exists boolean;
+begin
+  if not public.is_project_admin(p_project_id) then
+    raise exception 'Solo un administrador puede eliminar este producto.';
+  end if;
+
+  select exists (
+    select 1 from public.products
+    where id = p_product_id and project_id = p_project_id and parent_product_id is null
+    for update
+  ) into v_exists;
+  if not v_exists then
+    raise exception 'La referencia no existe o no es un producto principal.';
+  end if;
+
+  -- Soft delete: se conserva el UUID y, por tanto, el historial de movimientos.
+  update public.products
+  set active = false
+  where (id = p_product_id or parent_product_id = p_product_id)
+    and project_id = p_project_id;
+end;
+$$;
+
+-- Crea una única operación financiera con múltiples productos (venta compuesta)
+-- o una venta individual (un solo producto). Descuenta el stock de cada producto.
+create or replace function public.create_compound_sale_transaction(
+  target_project_id uuid,
+  p_client text,
+  p_category text,
+  p_transaction_date date,
+  p_amount numeric,
+  p_account text,
+  p_items jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_transaction public.financial_transactions;
+  v_item jsonb;
+  v_product_id uuid;
+  v_variant_color text;
+  v_quantity integer;
+  v_unit_price numeric;
+  v_subtotal numeric;
+  v_available integer;
+  v_total_qty integer := 0;
+begin
+  if not public.is_project_member(target_project_id) then
+    raise exception 'No tienes acceso a este proyecto';
+  end if;
+  if p_amount < 0 then raise exception 'El importe no puede ser negativo'; end if;
+  if p_items is null or jsonb_typeof(p_items) <> 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'Debe incluir al menos un producto en la venta.';
+  end if;
+
+  select coalesce(sum((item->>'quantity')::integer), 0) into v_total_qty
+  from jsonb_array_elements(p_items) as item;
+
+  insert into public.financial_transactions(
+    project_id, product_id, title, client, quantity, category,
+    transaction_type, account, amount, transaction_date
+  ) values (
+    target_project_id, null, 'Venta compuesta', p_client, v_total_qty,
+    p_category, 'income', p_account, p_amount, p_transaction_date
+  ) returning * into v_transaction;
+
+  for v_item in select * from jsonb_array_elements(p_items) loop
+    v_product_id := nullif(trim(v_item->>'product_id'), '')::uuid;
+    v_variant_color := nullif(trim(v_item->>'variant_color'), '');
+    v_quantity := (v_item->>'quantity')::integer;
+    v_unit_price := (v_item->>'unit_price')::numeric;
+    v_subtotal := (v_item->>'subtotal')::numeric;
+
+    if v_product_id is null then
+      raise exception 'Cada producto debe tener un identificador válido.';
+    end if;
+    if v_quantity <= 0 then
+      raise exception 'La cantidad debe ser mayor que cero.';
+    end if;
+
+    select coalesce((select sum(quantity) from public.inventory_movements
+                     where project_id = target_project_id and product_id = v_product_id and movement_type = 'entry'), 0)
+         - coalesce((select sum(quantity) from public.inventory_movements
+                     where project_id = target_project_id and product_id = v_product_id and movement_type = 'exit'), 0)
+    into v_available;
+
+    if v_available < v_quantity then
+      raise exception 'Stock insuficiente para el producto %. Disponible: % unidades.', v_product_id, v_available;
+    end if;
+
+    insert into public.inventory_movements(project_id, product_id, movement_type, quantity, movement_date)
+    values (target_project_id, v_product_id, 'exit', v_quantity, p_transaction_date);
+
+    insert into public.sale_items(project_id, transaction_id, product_id, variant_color, quantity, unit_price, subtotal)
+    values (target_project_id, v_transaction.id, v_product_id, v_variant_color, v_quantity, v_unit_price, v_subtotal);
+  end loop;
+
+  return jsonb_build_object(
+    'id', v_transaction.id, 'title', v_transaction.title, 'client', v_transaction.client,
+    'productId', v_transaction.product_id, 'quantity', v_transaction.quantity,
+    'category', v_transaction.category, 'date', v_transaction.transaction_date,
+    'amount', v_transaction.amount, 'account', v_transaction.account,
+    'saleType', 'compound'
+  );
+end;
+$$;
+
+-- Recupera el detalle real de los productos de una operación (venta compuesta o individual).
+create or replace function public.get_sale_items(target_transaction_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_project_id uuid;
+begin
+  select project_id into v_project_id
+  from public.financial_transactions
+  where id = target_transaction_id;
+
+  if v_project_id is null then
+    raise exception 'Operación no encontrada.';
+  end if;
+  if not public.is_project_member(v_project_id) then
+    raise exception 'No tienes acceso a este proyecto.';
+  end if;
+
+  return (
+    select coalesce(jsonb_agg(
+      jsonb_build_object(
+        'id', id,
+        'productId', product_id,
+        'variantColor', variant_color,
+        'quantity', quantity,
+        'unitPrice', unit_price,
+        'subtotal', subtotal
+      ) order by created_at, id
+    ), '[]'::jsonb)
+    from public.sale_items
+    where transaction_id = target_transaction_id
+  );
+end;
+$$;
+
 revoke all on function public.migrate_local_data(uuid,jsonb) from public;
 grant execute on function public.migrate_local_data(uuid,jsonb) to authenticated;
+
+revoke all on function public.save_catalog_product(uuid,uuid,text,text,numeric,jsonb) from public;
+grant execute on function public.save_catalog_product(uuid,uuid,text,text,numeric,jsonb) to authenticated;
+
+revoke all on function public.archive_catalog_product(uuid,uuid) from public;
+grant execute on function public.archive_catalog_product(uuid,uuid) to authenticated;
+
+revoke all on function public.create_compound_sale_transaction(uuid,text,text,date,numeric,text,jsonb) from public;
+grant execute on function public.create_compound_sale_transaction(uuid,text,text,date,numeric,text,jsonb) to authenticated;
+
+revoke all on function public.get_sale_items(uuid) from public;
+grant execute on function public.get_sale_items(uuid) to authenticated;

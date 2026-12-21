@@ -47,9 +47,39 @@ export async function deleteProject(id: string) {
   return { error }
 }
 
+export type CatalogProductRow = {
+  id: string
+  code: string
+  name: string
+  sale_price: number
+  parent_product_id?: string | null
+  variant_color?: string | null
+  variant_position?: number | null
+}
+
 export async function getProducts(projectId: string) {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
-  return supabase.from('products').select('id, code, name, sale_price, active').eq('project_id', projectId).eq('active', true).order('created_at', { ascending: true })
+  return supabase.from('products').select('*').eq('project_id', projectId).eq('active', true)
+    .order('created_at', { ascending: true }).returns<CatalogProductRow[]>()
+}
+
+export async function saveCatalogProduct(projectId: string, productId: string | null, product: {
+  code: string
+  name: string
+  sale_price: number
+  variants: { id: string | null; color: string; price: number }[]
+}) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const { data, error } = await supabase.rpc('save_catalog_product', {
+    p_project_id: projectId, p_product_id: productId, p_code: product.code,
+    p_name: product.name, p_sale_price: product.sale_price, p_variants: product.variants,
+  }).returns<CatalogProductRow[]>()
+  return { data: data as CatalogProductRow[] | null, error }
+}
+
+export async function archiveCatalogProduct(projectId: string, productId: string) {
+  if (!supabase) return { error: new Error('Supabase no está configurado') }
+  return supabase.rpc('archive_catalog_product', { p_project_id: projectId, p_product_id: productId })
 }
 
 export async function createProduct(projectId: string, product: { code: string; name: string; sale_price: number }) {
@@ -68,9 +98,19 @@ export async function deleteProduct(id: string) {
   return { error }
 }
 
+export type InventoryMovementRow = {
+  id: string
+  product_id: string
+  movement_type: 'entry' | 'exit'
+  quantity: number
+  movement_date: string
+  product?: Pick<CatalogProductRow, 'name' | 'variant_color'> | null
+}
+
 export async function getInventoryMovements(projectId: string) {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
-  return supabase.from('inventory_movements').select('id, product_id, movement_type, quantity, movement_date').eq('project_id', projectId).order('movement_date', { ascending: true })
+  return supabase.from('inventory_movements').select('id, product_id, movement_type, quantity, movement_date, product:products(*)')
+    .eq('project_id', projectId).order('movement_date', { ascending: true }).returns<InventoryMovementRow[]>()
 }
 
 export async function createInventoryMovement(projectId: string, movement: { product_id: string; movement_type: 'entry' | 'exit'; quantity: number; movement_date: string }) {
@@ -169,6 +209,48 @@ export async function saveUserSettings(userId: string, settings: UserSettingsDat
 export async function resetPasswordForEmail(email: string) {
   if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
   return supabase.auth.resetPasswordForEmail(email)
+}
+
+export type SaleItem = {
+  id: string
+  productId: string | null
+  variantColor: string | null
+  quantity: number
+  unitPrice: number
+  subtotal: number
+}
+
+export async function createCompoundSaleTransaction(projectId: string, sale: {
+  client: string
+  category: string
+  transaction_date: string
+  amount: number
+  account: string
+  items: { productId: string; variantColor?: string | null; quantity: number; unitPrice: number; subtotal: number }[]
+}) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const { data, error } = await supabase.rpc('create_compound_sale_transaction', {
+    p_project_id: projectId,
+    p_client: sale.client,
+    p_category: sale.category,
+    p_transaction_date: sale.transaction_date,
+    p_amount: sale.amount,
+    p_account: sale.account,
+    p_items: sale.items.map((item) => ({
+      product_id: item.productId,
+      variant_color: item.variantColor ?? null,
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+      subtotal: item.subtotal,
+    })),
+  })
+  return { data: data as { id: string; title: string; client: string; productId: string | null; quantity: number; category: string; date: string; amount: number; account: string; saleType: string } | null, error }
+}
+
+export async function getSaleItems(transactionId: string) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const { data, error } = await supabase.rpc('get_sale_items', { p_target_transaction_id: transactionId })
+  return { data: (data as SaleItem[] | null) ?? [], error }
 }
 
 export async function createSaleTransaction(projectId: string, transaction: {

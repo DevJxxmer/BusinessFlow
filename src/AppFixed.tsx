@@ -1,30 +1,70 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  ArrowRight, ArrowUpRight, Bell, CalendarDays, ChevronDown,
+  ArrowRight, ArrowUpRight, Bell, CalendarDays, ChevronDown, CircleDollarSign,
   CircleHelp, CreditCard, Edit3, LayoutDashboard, LockKeyhole, Mail,
-  MapPin, Package, PackageMinus, PackagePlus, Plus, ReceiptText, Search, Settings, Save, Sparkles, Star, Trash2,
+  MapPin, Package, PackageMinus, PackagePlus, Pipette, Plus, ReceiptText, Search, Settings, Save, Sparkles, Star, SwatchBook, Tag, Trash2,
   TrendingUp, UserPlus, UserRound, WalletCards, X,
 } from 'lucide-react'
 import { CamisetasPage } from './components/SpecialInventory/CamisetasPage'
 import { TransactionModal } from './components/TransactionModal'
 import {
   createAgendaEvent, createFinancialTransaction, createInventoryMovement,
-  createProduct, createProject, createSaleTransaction, createShirtSaleTransaction, deleteFinancialTransaction,
-  deleteSaleTransaction, deleteProject, deleteProduct, getAgendaEvents,
+  archiveCatalogProduct, createCompoundSaleTransaction, createProject, createSaleTransaction, createShirtSaleTransaction, deleteFinancialTransaction,
+  deleteSaleTransaction, deleteProject, getAgendaEvents,
   getFinancialTransactions, getInventoryMovements, getProducts, getProjects,
-  getUserSettings, migrateLocalData, resetPasswordForEmail, saveUserSettings,
+  getUserSettings, migrateLocalData, resetPasswordForEmail, saveCatalogProduct, saveUserSettings,
   signInWithPassword, signOut,
-  signUpWithPassword, supabase, updateProduct, updateProject,
-  type FinancialTransactionRow,
+  signUpWithPassword, supabase, updateProject,
+  type CatalogProductRow, type FinancialTransactionRow, type InventoryMovementRow,
 } from './lib/supabase'
 
 type View = 'Resumen' | 'Finanzas' | 'Inventario' | 'Agenda' | 'Configuración'
 type PublicScreen = 'welcome' | 'login' | 'signup' | 'projects'
 type TransactionType = 'income' | 'expense'
-type Product = { id: string; name: string; sku: string; price: number }
-type Movement = { id: string | number; productId: string; quantity: number; date: string }
-type Transaction = { id: string | number; title: string; client: string; productId?: string | null; shirtVariantId?: string | null; quantity: number; category: string; date: string; amount: number; type: TransactionType; account: string }
+type ProductVariant = { id: string; color: string; price: number; sku: string }
+type Product = { id: string; name: string; sku: string; price: number; hasVariants?: boolean; variantType?: 'color' | null; variants?: ProductVariant[] }
+type ProductDraft = Omit<Product, 'id'>
+type Movement = { id: string | number; productId: string; quantity: number; date: string; variantId?: string | null; productLabel?: string }
+
+function catalogProducts(rows: CatalogProductRow[]): Product[] {
+  const children = new Map<string, ProductVariant[]>()
+  const variants = rows.filter((row) => row.parent_product_id)
+    .sort((a, b) => (a.variant_position ?? 0) - (b.variant_position ?? 0))
+  for (const row of variants) {
+    if (!row.parent_product_id || !row.variant_color) continue
+    const list = children.get(row.parent_product_id) ?? []
+    list.push({ id: row.id, color: row.variant_color, price: Number(row.sale_price), sku: row.code })
+    children.set(row.parent_product_id, list)
+  }
+  return rows.filter((row) => !row.parent_product_id).map((row) => {
+    const variants = children.get(row.id) ?? []
+    return { id: row.id, name: row.name, sku: row.code, price: Number(row.sale_price), hasVariants: variants.length > 0, variantType: variants.length ? 'color' : null, variants }
+  })
+}
+
+function referenceLabels(products: Product[]) {
+  const labels = new Map<string, string>()
+  for (const product of products) {
+    labels.set(product.id, product.name)
+    for (const variant of product.variants ?? []) labels.set(variant.id, `${product.name} (${variant.color})`)
+  }
+  return labels
+}
+
+function preserveMovementLabels(movements: Movement[], product: Product) {
+  const labels = referenceLabels([product])
+  return movements.map((movement) => {
+    const productLabel = labels.get(movement.productId)
+    return productLabel ? { ...movement, productLabel } : movement
+  })
+}
+
+function inventoryMovementShape(row: InventoryMovementRow): Movement {
+  const productLabel = row.product?.variant_color ? `${row.product.name} (${row.product.variant_color})` : row.product?.name
+  return { id: row.id, productId: row.product_id, quantity: row.quantity, date: row.movement_date, productLabel }
+}
+type Transaction = { id: string | number; title: string; client: string; productId?: string | null; shirtVariantId?: string | null; quantity: number; category: string; date: string; amount: number; type: TransactionType; account: string; saleType?: 'individual' | 'compound'; items?: { productId: string; name: string; sku: string; quantity: number; price: number }[]; compoundItems?: { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[] }
 
 function financialTransactionShape(row: FinancialTransactionRow): Transaction {
   return { id: row.id, title: row.title, client: row.client, productId: row.product_id, shirtVariantId: row.shirt_variant_id, quantity: row.quantity, category: row.category, date: row.transaction_date, amount: Number(row.amount), type: row.transaction_type, account: row.account }
@@ -75,6 +115,15 @@ function friendlyDbError(message: string) {
     : message
 }
 
+function catalogWriteError(error: unknown): string {
+  if (error && typeof error === 'object' && 'message' in error && typeof (error as { message: unknown }).message === 'string') {
+    const message = (error as { message: string }).message
+    if (/duplicate|unique/i.test(message)) return 'El código SKU o uno de los colores ya existe en este proyecto.'
+    return message
+  }
+  return 'No se pudo guardar el producto.'
+}
+
 function today() {
   const date = new Date()
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -115,6 +164,7 @@ function App() {
   const [isTransactionModalOpen, setTransactionModalOpen] = useState(false)
   const [isProductModalOpen, setProductModalOpen] = useState(false)
   const [editingProduct, setEditingProduct] = useState<Product | null>(null)
+  const [editingVariant, setEditingVariant] = useState<ProductVariant | null>(null)
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [specialMenuOpen, setSpecialMenuOpen] = useState(false)
@@ -155,18 +205,21 @@ function App() {
 
   useEffect(() => {
     if (!supabase || !selectedProjectId) return
+    let cancelled = false
     Promise.all([getFinancialTransactions(selectedProjectId), getProducts(selectedProjectId), getInventoryMovements(selectedProjectId)]).then(([finance, catalog, movements]) => {
+      if (cancelled) return
       if (finance.error) setAuthMessage(finance.error.message)
       else setTransactions((finance.data ?? []).map(financialTransactionShape))
       if (catalog.error) setAuthMessage(catalog.error.message)
-      else setProducts((catalog.data ?? []).map((item) => ({ id: item.id, name: item.name, sku: item.code, price: Number(item.sale_price) })))
+      else setProducts(catalogProducts(catalog.data ?? []))
       if (movements.error) setAuthMessage(movements.error.message)
       else {
         const all = movements.data ?? []
-        setEntries(all.filter((item) => item.movement_type === 'entry').map((item) => ({ id: item.id, productId: item.product_id, quantity: item.quantity, date: item.movement_date })))
-        setExits(all.filter((item) => item.movement_type === 'exit').map((item) => ({ id: item.id, productId: item.product_id, quantity: item.quantity, date: item.movement_date })))
+        setEntries(all.filter((item) => item.movement_type === 'entry').map(inventoryMovementShape))
+        setExits(all.filter((item) => item.movement_type === 'exit').map(inventoryMovementShape))
       }
     })
+    return () => { cancelled = true }
   }, [selectedProjectId])
 
   useEffect(() => saveLocal(storageKeys.transactions, transactions), [transactions])
@@ -334,24 +387,142 @@ function App() {
         return error?.message ?? 'No se pudo confirmar la venta especial.'
       }
       setTransactions((current) => [financialTransactionShape(data), ...current])
-    } else if (mode === 'income' || mode === 'simpleIncome') {
-      const product = products.find((item) => item.id === form.get('productId'))
-      if (!product) return 'Selecciona un producto válido.'
-      const unitsForProduct = (movements: Movement[]) => movements.reduce((sum, item) => sum + (item.productId === product.id ? item.quantity : 0), 0)
-      const available = unitsForProduct(entries) - unitsForProduct(exits)
-      if (quantity > available) return `Stock insuficiente. Disponible: ${available} unidades.`
-      const saleAmount = mode === 'income' ? quantity * product.price : amount
-      const saleTitle = `${product.name} × ${quantity}`
+    } else if (mode === 'income') {
+      const compoundRaw = String(form.get('compoundItems') ?? '[]')
+      let compoundItems: { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[] = []
+      try { compoundItems = JSON.parse(compoundRaw) } catch { compoundItems = [] }
       const category = String(form.get('category') || 'Ventas')
-      if (supabase) {
-        const { data, error } = await createSaleTransaction(selectedProjectId, { title: saleTitle, client, product_id: product.id, quantity, category, transaction_date: date, amount: saleAmount, account })
-        if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
-        const sale = data as { transaction: Omit<Transaction, 'type'>; movement: Movement }
-        setTransactions((current) => [{ ...sale.transaction, type: 'income', amount: Number(sale.transaction.amount) }, ...current])
-        setExits((current) => [...current, sale.movement])
+
+      const stockCheck = (productId: string, variantId: string | null | undefined, _qty: number) => {
+        const checkId = variantId ?? productId
+        const unitsForProduct = (movements: Movement[]) => movements.reduce((sum, item) => sum + (item.productId === checkId ? item.quantity : 0), 0)
+        return unitsForProduct(entries) - unitsForProduct(exits)
+      }
+
+      if (compoundItems.length > 0) {
+        // Venta con uno o más productos (compuesta si son 2+, individual si es 1).
+        for (const item of compoundItems) {
+          const product = products.find((p) => p.id === item.productId)
+          if (!product) return 'Selecciona productos válidos para la venta.'
+          if (item.quantity > stockCheck(item.productId, item.variantId, item.quantity)) {
+            return `Stock insuficiente para ${product.name}. Disponible: ${stockCheck(item.productId, item.variantId, item.quantity)} unidades.`
+          }
+        }
+        const total = compoundItems.reduce((sum, item) => sum + item.quantity * item.price, 0)
+        if (!Number.isFinite(total) || total <= 0) return 'Ingresa un monto válido.'
+        const isCompound = compoundItems.length >= 2
+        const title = isCompound ? 'Venta compuesta' : `${compoundItems[0].name} × ${compoundItems[0].quantity}`
+        if (supabase) {
+          const { data, error } = await createCompoundSaleTransaction(selectedProjectId, {
+            client, category, transaction_date: date, amount: total, account,
+            items: compoundItems.map((item) => ({ productId: item.variantId ?? item.productId, variantColor: item.variantColor ?? null, quantity: item.quantity, unitPrice: item.price, subtotal: item.quantity * item.price })),
+          })
+          if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
+          const tx: Transaction = {
+            id: data.id, title, client, productId: null, quantity: data.quantity,
+            category, date, amount: Number(data.amount), type: 'income', account,
+            saleType: isCompound ? 'compound' : 'individual',
+            compoundItems: compoundItems.map((item) => ({ ...item, price: Number(item.price.toFixed(2)) })),
+          }
+          setTransactions((current) => [tx, ...current])
+          for (const item of compoundItems) {
+            setExits((current) => [...current, { id: `exit-${Date.now()}-${item.productId}-${item.variantId ?? ''}`, productId: item.variantId ?? item.productId, quantity: item.quantity, date }])
+          }
+        } else {
+          const id = `tx-${Date.now()}`
+          const tx: Transaction = { id, title, client, productId: null, quantity: compoundItems.reduce((s, i) => s + i.quantity, 0), category, date, amount: total, type: 'income', account, saleType: isCompound ? 'compound' : 'individual', compoundItems }
+          setTransactions((current) => [tx, ...current])
+          for (const item of compoundItems) {
+            setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.variantId ?? item.productId, quantity: item.quantity, date }])
+          }
+        }
       } else {
-        setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity, date }])
-        setTransactions((current) => [{ id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id, quantity, category, date, amount: saleAmount, type: 'income', account }, ...current])
+        // Venta individual: comportamiento actual (sin ítems en el modal).
+        const product = products.find((item) => item.id === form.get('productId'))
+        if (!product) return 'Selecciona un producto válido.'
+        const available = stockCheck(product.id, null, quantity)
+        if (quantity > available) return `Stock insuficiente. Disponible: ${available} unidades.`
+        const saleAmount = quantity * product.price
+        const saleTitle = `${product.name} × ${quantity}`
+        if (supabase) {
+          const { data, error } = await createSaleTransaction(selectedProjectId, { title: saleTitle, client, product_id: product.id, quantity, category, transaction_date: date, amount: saleAmount, account })
+          if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
+          const sale = data as { transaction: Omit<Transaction, 'type'>; movement: Movement }
+          setTransactions((current) => [{ ...sale.transaction, type: 'income', amount: Number(sale.transaction.amount), saleType: 'individual' }, ...current])
+          setExits((current) => [...current, sale.movement])
+        } else {
+          setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity, date }])
+          setTransactions((current) => [{ id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id, quantity, category, date, amount: saleAmount, type: 'income', account, saleType: 'individual' }, ...current])
+        }
+      }
+    } else if (mode === 'simpleIncome') {
+      const compoundRaw = String(form.get('compoundItems') ?? '[]')
+      let compoundItems: { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[] = []
+      try { compoundItems = JSON.parse(compoundRaw) } catch { compoundItems = [] }
+      const category = String(form.get('category') || 'Ventas')
+      const saleAmount = amount
+      if (!Number.isFinite(saleAmount) || saleAmount <= 0) return 'Ingresa un monto final válido.'
+
+      const stockCheck = (productId: string, variantId?: string | null) => {
+        const checkId = variantId ?? productId
+        const unitsForProduct = (movements: Movement[]) => movements.reduce((sum, item) => sum + (item.productId === checkId ? item.quantity : 0), 0)
+        return unitsForProduct(entries) - unitsForProduct(exits)
+      }
+
+      // Si no hay compoundItems, usar el camino tradicional (un producto desde productId/quantity del form)
+      if (compoundItems.length === 0) {
+        const product = products.find((item) => item.id === form.get('productId'))
+        if (!product) return 'Selecciona un producto válido.'
+        const available = stockCheck(product.id, null)
+        if (quantity > available) return `Stock insuficiente. Disponible: ${available} unidades.`
+        const saleTitle = `${product.name} × ${quantity}`
+        if (supabase) {
+          const { data, error } = await createSaleTransaction(selectedProjectId, { title: saleTitle, client, product_id: product.id, quantity, category, transaction_date: date, amount: saleAmount, account })
+          if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
+          const sale = data as { transaction: Omit<Transaction, 'type'>; movement: Movement }
+          setTransactions((current) => [{ ...sale.transaction, type: 'income', amount: Number(sale.transaction.amount), saleType: 'individual' }, ...current])
+          setExits((current) => [...current, sale.movement])
+        } else {
+          setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity, date }])
+          setTransactions((current) => [{ id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id, quantity, category, date, amount: saleAmount, type: 'income', account, saleType: 'individual' }, ...current])
+        }
+        return null
+      }
+
+      // Validar stock para cada producto en compoundItems
+      for (const item of compoundItems) {
+        const product = products.find((p) => p.id === item.productId)
+        if (!product) return 'Selecciona productos válidos para el ingreso simple.'
+        if (item.quantity > stockCheck(item.productId, item.variantId ?? null)) {
+          return `Stock insuficiente para ${product.name}. Disponible: ${stockCheck(item.productId, item.variantId ?? null)} unidades.`
+        }
+      }
+
+      if (compoundItems.length >= 2) {
+        // Venta compuesta simple: una sola operación con monto manual y múltiples productos.
+        const id = `tx-${Date.now()}`
+        const tx: Transaction = {
+          id, title: 'Venta compuesta', client, productId: null,
+          quantity: compoundItems.reduce((s, i) => s + i.quantity, 0), category, date, amount: saleAmount,
+          type: 'income', account, saleType: 'compound',
+          compoundItems: compoundItems.map((item) => ({ ...item, price: Number(item.price.toFixed(2)) })),
+        }
+        setTransactions((current) => [tx, ...current])
+        for (const item of compoundItems) {
+          setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.variantId ?? item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
+        }
+      } else {
+        // Ingreso simple individual: un producto desde compoundItems, monto manual.
+        const item = compoundItems[0]
+        const product = products.find((p) => p.id === item.productId)
+        if (!product) return 'Selecciona un producto válido.'
+        const saleTitle = `${product.name} × ${item.quantity}`
+        setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity: item.quantity, date }])
+        setTransactions((current) => [{
+          id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id,
+          quantity: item.quantity, category, date, amount: saleAmount, type: 'income', account,
+          saleType: 'individual', items: [{ productId: product.id, name: product.name, sku: product.sku, quantity: item.quantity, price: item.price }],
+        }, ...current])
       }
     } else if (mode === 'expense') {
       if (!title) return 'Ingresa una descripción del gasto.'
@@ -371,10 +542,12 @@ function App() {
     if (!supabase || !selectedProjectId) return
     const [finance, catalog, movements] = await Promise.all([getFinancialTransactions(selectedProjectId), getProducts(selectedProjectId), getInventoryMovements(selectedProjectId)])
     setTransactions((finance.data ?? []).map(financialTransactionShape))
-    setProducts((catalog.data ?? []).map((item) => ({ id: item.id, name: item.name, sku: item.code, price: Number(item.sale_price) })))
-    const all = movements.data ?? []
-    setEntries(all.filter((item) => item.movement_type === 'entry').map((item) => ({ id: item.id, productId: item.product_id, quantity: item.quantity, date: item.movement_date })))
-    setExits(all.filter((item) => item.movement_type === 'exit').map((item) => ({ id: item.id, productId: item.product_id, quantity: item.quantity, date: item.movement_date })))
+    if (!catalog.error) setProducts(catalogProducts(catalog.data ?? []))
+    if (!movements.error) {
+      const all = movements.data ?? []
+      setEntries(all.filter((item) => item.movement_type === 'entry').map(inventoryMovementShape))
+      setExits(all.filter((item) => item.movement_type === 'exit').map(inventoryMovementShape))
+    }
   }
 
   const deleteTransaction = async (transaction: Transaction) => {
@@ -390,44 +563,80 @@ function App() {
     if (transaction.type === 'income' && !supabase) await refreshData()
   }
 
+  const readDraft = (event: FormEvent<HTMLFormElement>): ProductDraft => {
+    const form = new FormData(event.currentTarget)
+    let variants: ProductVariant[] = []
+    try { variants = JSON.parse(String(form.get('variants') || '[]')) } catch { variants = [] }
+    return {
+      name: String(form.get('name')).trim(),
+      sku: String(form.get('sku')).trim(),
+      price: Number(form.get('price')),
+      variants,
+    }
+  }
+
   const addProduct = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const name = String(form.get('name')).trim()
-    const sku = String(form.get('sku')).trim()
-    const price = Number(form.get('price'))
-    if (!name || !sku || price <= 0) { window.alert('Completa los datos del producto correctamente.'); return }
-    if (supabase && selectedProjectId) {
-      const result = await createProduct(selectedProjectId, { code: sku, name, sale_price: price })
-      if (result.error || !result.data) { window.alert(result.error?.message ?? 'No se pudo guardar el producto.'); return }
-      setProducts((current) => [...current, { id: result.data.id, name: result.data.name, sku: result.data.code, price: Number(result.data.sale_price) }])
-    } else setProducts((current) => [...current, { id: `local-${Date.now()}`, name, sku, price }])
-    setProductModalOpen(false)
+    const error = await saveProduct(readDraft(event), null)
+    if (error) { window.alert(error); return }
+    closeProductModal()
   }
 
   const editProduct = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (!editingProduct) return
-    const form = new FormData(event.currentTarget)
-    const name = String(form.get('name')).trim()
-    const sku = String(form.get('sku')).trim()
-    const price = Number(form.get('price'))
-    if (!name || !sku || price <= 0) return
-    if (supabase) {
-      const result = await updateProduct(editingProduct.id, { name, code: sku, sale_price: price })
-      if (result.error || !result.data) { window.alert(result.error?.message ?? 'No se pudo actualizar el producto.'); return }
-      setProducts((current) => current.map((item) => item.id === result.data.id ? { id: result.data.id, name: result.data.name, sku: result.data.code, price: Number(result.data.sale_price) } : item))
-    } else setProducts((current) => current.map((item) => item.id === editingProduct.id ? { ...item, name, sku, price } : item))
-    setEditingProduct(null)
+    const error = await saveProduct(readDraft(event), editingProduct)
+    if (error) { window.alert(error); return }
+    closeProductModal()
+  }
+
+  const closeProductModal = () => {
     setProductModalOpen(false)
+    setEditingProduct(null)
+    setEditingVariant(null)
+  }
+
+  const rememberMovementLabels = (product: Product) => {
+    setEntries((current) => preserveMovementLabels(current, product))
+    setExits((current) => preserveMovementLabels(current, product))
+  }
+
+  const saveProduct = async (draft: ProductDraft, original: Product | null): Promise<string | null> => {
+    const variants = (draft.variants ?? []).map((variant, index) => ({ ...variant, sku: `${draft.sku}.${index + 1}` }))
+    const nextCodes = new Set([draft.sku, ...variants.map((variant) => variant.sku)])
+    if (products.some((item) => item.id !== original?.id && [item.sku, ...(item.variants ?? []).map((variant) => variant.sku)].some((sku) => nextCodes.has(sku)))) {
+      return 'Ya existe un producto o una variante con uno de esos códigos SKU.'
+    }
+
+    let saved: Product
+    if (supabase) {
+      if (!selectedProjectId) return 'Selecciona un proyecto para guardar el producto.'
+      const existingIds = new Set(original?.variants?.map((variant) => variant.id))
+      const { data, error } = await saveCatalogProduct(selectedProjectId, original?.id ?? null, {
+        code: draft.sku, name: draft.name, sale_price: draft.price,
+        variants: variants.map(({ id, color, price }) => ({ id: existingIds.has(id) ? id : null, color, price })),
+      })
+      if (error) return catalogWriteError(error)
+      const [product] = catalogProducts(data ?? [])
+      if (!product) return 'No se pudo guardar el producto.'
+      saved = product
+    } else {
+      saved = { ...draft, id: original?.id ?? `local-${crypto.randomUUID()}`, variants, hasVariants: variants.length > 0, variantType: variants.length ? 'color' : null }
+    }
+
+    if (original) rememberMovementLabels(original)
+    setProducts((current) => original ? current.map((item) => item.id === original.id ? saved : item) : [...current, saved])
+    return null
   }
 
   const removeProduct = async (product: Product) => {
-    if (!window.confirm(`¿Eliminar el producto "${product.name}"? Los movimientos históricos se conservarán.`)) return
+    if (!window.confirm(`¿Eliminar el producto "${product.name}" y todas sus variantes? Los movimientos históricos se conservarán.`)) return
     if (supabase) {
-      const result = await deleteProduct(product.id)
-      if (result.error) { window.alert(result.error.message); return }
+      if (!selectedProjectId) { window.alert('Selecciona un proyecto para eliminar el producto.'); return }
+      const { error } = await archiveCatalogProduct(selectedProjectId, product.id)
+      if (error) { window.alert(catalogWriteError(error)); return }
     }
+    rememberMovementLabels(product)
     setProducts((current) => current.filter((item) => item.id !== product.id))
   }
 
@@ -468,14 +677,14 @@ function App() {
           ) : null}
           {!activeSpecial && activeView === 'Resumen' && <Dashboard totals={totals} transactions={transactions} products={products} entries={entries} exits={exits} settings={settings} onNew={() => setTransactionModalOpen(true)} onView={openView} />}
           {!activeSpecial && activeView === 'Finanzas' && <FinancePage transactions={transactions} products={products} totals={totals} settings={settings} onNew={() => setTransactionModalOpen(true)} onDelete={deleteTransaction} />}
-          {!activeSpecial && activeView === 'Inventario' && <InventoryPage projectId={selectedProjectId} products={products} entries={entries} exits={exits} setEntries={setEntries} setExits={setExits} settings={settings} onAddProduct={() => { setEditingProduct(null); setProductModalOpen(true) }} onEditProduct={(product) => { setEditingProduct(product); setProductModalOpen(true) }} onDeleteProduct={removeProduct} />}
+          {!activeSpecial && activeView === 'Inventario' && <InventoryPage projectId={selectedProjectId} products={products} entries={entries} exits={exits} setEntries={setEntries} setExits={setExits} settings={settings} onAddProduct={() => { setEditingProduct(null); setEditingVariant(null); setProductModalOpen(true) }} onEditProduct={(product) => { setEditingVariant(null); setEditingProduct(product); setProductModalOpen(true) }} onDeleteProduct={removeProduct} />}
           {!activeSpecial && activeView === 'Agenda' && <AgendaPage projectId={selectedProjectId} />}
           {!activeSpecial && activeView === 'Configuración' && <SettingsPage settings={settings} onMigrate={migrate} onSaveSettings={saveSettings} />}
         </div>
       </div>
     </main>
     {isTransactionModalOpen && <TransactionModal key={selectedProjectId} projectId={selectedProjectId} products={products} defaultDate={today()} formatAmount={(amount) => formatMoney(amount, settings)} onClose={() => setTransactionModalOpen(false)} onSubmit={addTransaction} />}
-    {isProductModalOpen && <ProductModal product={editingProduct} onClose={() => { setProductModalOpen(false); setEditingProduct(null) }} onSubmit={editingProduct ? editProduct : addProduct} />}
+    {isProductModalOpen && <ProductModal product={editingProduct} editingVariant={editingVariant} settings={settings} onClose={closeProductModal} onSubmit={editingProduct ? editProduct : addProduct} />}
   </div>
 }
 
@@ -720,13 +929,20 @@ function Dashboard({ totals, transactions, products, entries, exits, settings, o
 }
 
 function FinancePage({ transactions, products, totals, settings, onNew, onDelete }: { transactions: Transaction[]; products: Product[]; totals: { income: number; expense: number }; settings: Settings; onNew: () => void; onDelete: (transaction: Transaction) => Promise<void> }) {
-  const [search, setSearch] = useState(''); const [filter, setFilter] = useState<'all' | TransactionType>('all'); const [category, setCategory] = useState('Todas las categorías')
+  const [search, setSearch] = useState(''); const [filter, setFilter] = useState<'all' | TransactionType>('all'); const [category, setCategory] = useState('Todas las categorías'); const [expandedCompound, setExpandedCompound] = useState<Set<string>>(() => new Set())
+  const toggleCompound = (id: string | number) => setExpandedCompound((current) => { const next = new Set(current); if (next.has(String(id))) next.delete(String(id)); else next.add(String(id)); return next })
+  const isExpanded = (id: string | number) => expandedCompound.has(String(id))
   const visible = transactions.filter((item) => (filter === 'all' || item.type === filter) && (category === 'Todas las categorías' || item.category === category) && `${item.title} ${item.client} ${item.category}`.toLowerCase().includes(search.toLowerCase()))
-  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h1>Finanzas</h1><p className="subheading">Administra ingresos y gastos reales.</p></div><button className="primary-button" onClick={onNew}><Plus size={18} /> Nueva operación</button></section><section className="finance-summary"><div><span>Ingresos</span><strong className="summary-income">{formatMoney(totals.income, settings)}</strong></div><div><span>Gastos</span><strong className="summary-expense">{formatMoney(totals.expense, settings)}</strong></div><div><span>Balance neto</span><strong>{formatMoney(totals.income - totals.expense, settings)}</strong></div></section><section className="panel finance-table-panel"><div className="panel-heading"><div><h2>Movimientos</h2><p>{visible.length} operaciones encontradas</p></div></div><div className="finance-toolbar"><label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar..." /></label><div className="filter-tabs"><button className={filter === 'all' ? 'selected' : ''} onClick={() => setFilter('all')}>Todos</button><button className={filter === 'income' ? 'selected' : ''} onClick={() => setFilter('income')}>Ingresos</button><button className={filter === 'expense' ? 'selected' : ''} onClick={() => setFilter('expense')}>Gastos</button></div><select value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas las categorías</option><option>Ventas</option><option>Compras</option><option>Servicios</option><option>Marketing</option><option>Gastos</option></select></div><div className="finance-table-wrap"><table className="finance-table"><thead><tr><th>Operación</th><th>Cliente / Proveedor</th><th>Producto y cantidad</th><th>Categoría</th><th>Cuenta</th><th>Fecha</th><th>Tipo</th><th className="align-right">Monto</th><th /></tr></thead><tbody>{visible.map((item) => { const product = item.productId ? products.find((entry) => entry.id === item.productId) : undefined; const isManualIncome = item.type === 'income' && !!product && Math.abs(item.amount - item.quantity * product.price) > 0.005; return <tr key={item.id}><td data-label="Operación"><strong>{item.title}</strong></td><td data-label="Cliente / Proveedor">{item.client}</td><td data-label="Producto">{product ? <><strong>{product.name}</strong><div className="table-secondary">{item.quantity} × {formatMoney(product.price, settings)}{isManualIncome ? ' · monto manual' : ''}</div></> : item.shirtVariantId ? <span className="table-secondary">{item.quantity} ud. de camisetas</span> : item.type === 'income' ? <span className="table-secondary">Sin producto asociado</span> : <span className="table-secondary">No aplica</span>}</td><td data-label="Categoría"><span className="category-pill">{item.category}</span></td><td data-label="Cuenta"><span className="account-pill">{item.account}</span></td><td data-label="Fecha">{formatDate(item.date)}</td><td data-label="Tipo"><span className={`type-pill ${item.type}`}>{item.shirtVariantId ? 'Ingreso especial' : item.type === 'income' ? 'Ingreso' : 'Gasto'}</span></td><td data-label="Monto" className={`align-right table-amount ${item.type}`}><strong>{item.type === 'income' ? '+' : '-'} {formatMoney(item.amount, settings)}</strong></td><td><button className="delete-product-button" aria-label="Eliminar operación" onClick={() => void onDelete(item)}><Trash2 size={14} /></button></td></tr> })}</tbody></table>{visible.length === 0 && <div className="no-results"><ReceiptText size={23} /><strong>No hay movimientos</strong><span>Registra una operación para comenzar.</span></div>}</div></section></>
+  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h1>Finanzas</h1><p className="subheading">Administra ingresos y gastos reales.</p></div><button className="primary-button" onClick={onNew}><Plus size={18} /> Nueva operación</button></section><section className="finance-summary"><div><span>Ingresos</span><strong className="summary-income">{formatMoney(totals.income, settings)}</strong></div><div><span>Gastos</span><strong className="summary-expense">{formatMoney(totals.expense, settings)}</strong></div><div><span>Balance neto</span><strong>{formatMoney(totals.income - totals.expense, settings)}</strong></div></section><section className="panel finance-table-panel"><div className="panel-heading"><div><h2>Movimientos</h2><p>{visible.length} operaciones encontradas</p></div></div><div className="finance-toolbar"><label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar..." /></label><div className="filter-tabs"><button className={filter === 'all' ? 'selected' : ''} onClick={() => setFilter('all')}>Todos</button><button className={filter === 'income' ? 'selected' : ''} onClick={() => setFilter('income')}>Ingresos</button><button className={filter === 'expense' ? 'selected' : ''} onClick={() => setFilter('expense')}>Gastos</button></div><select value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas las categorías</option><option>Ventas</option><option>Compras</option><option>Servicios</option><option>Marketing</option><option>Gastos</option></select></div><div className="finance-table-wrap"><table className="finance-table"><thead><tr><th>Operación</th><th>Cliente / Proveedor</th><th>Producto y cantidad</th><th>Categoría</th><th>Cuenta</th><th>Fecha</th><th>Tipo</th><th className="align-right">Monto</th><th /></tr></thead><tbody>{visible.map((item) => {
+    const isCompound = item.saleType === 'compound' || (item.compoundItems && item.compoundItems.length > 0)
+    const items = (item.compoundItems ?? item.items ?? []) as { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[]
+    const product = item.productId ? products.find((entry) => entry.id === item.productId) : undefined
+    const isManualIncome = item.type === 'income' && !!product && Math.abs(item.amount - item.quantity * product.price) > 0.005
+    return <><tr key={item.id}><td data-label="Operación">{isCompound ? <span className="operation-compound">Venta compuesta</span> : <strong>{item.title}</strong>}</td><td data-label="Cliente / Proveedor">{item.client}</td><td data-label="Producto">{isCompound ? <button type="button" className="info-button" onClick={(event) => { event.stopPropagation(); toggleCompound(item.id) }} aria-label="Ver detalles de la venta compuesta" aria-expanded={isExpanded(item.id)} title="Ver detalles de la venta compuesta"><CircleDollarSign size={14} /><span className="visually-hidden">Detalle de venta compuesta</span></button> : product ? <><strong>{product.name}</strong><div className="table-secondary">{item.quantity} × {formatMoney(product.price, settings)}{isManualIncome ? ' · monto manual' : ''}</div></> : item.shirtVariantId ? <span className="table-secondary">{item.quantity} ud. de camisetas</span> : item.type === 'income' ? <span className="table-secondary">Sin producto asociado</span> : <span className="table-secondary">No aplica</span>}</td><td data-label="Categoría"><span className="category-pill">{item.category}</span></td><td data-label="Cuenta"><span className="account-pill">{item.account}</span></td><td data-label="Fecha">{formatDate(item.date)}</td><td data-label="Tipo"><span className={`type-pill ${item.type}`}>{isCompound ? 'Ingreso' : item.shirtVariantId ? 'Ingreso especial' : item.type === 'income' ? 'Ingreso' : 'Gasto'}</span></td><td data-label="Monto" className={`align-right table-amount ${item.type}`}><strong>{item.type === 'income' ? '+' : '-'} {formatMoney(item.amount, settings)}</strong></td><td><button className="delete-product-button" aria-label="Eliminar operación" onClick={() => void onDelete(item)}><Trash2 size={14} /></button></td></tr>{isCompound && isExpanded(item.id) && <tr key={`${item.id}-detail`}><td colSpan={9}><div className="compound-detail"><table className="compound-table"><thead><tr><th>Producto</th><th>SKU</th><th className="align-right">Cant.</th><th className="align-right">Precio unit.</th><th className="align-right">Subtotal</th></tr></thead><tbody>{items.map((saleItem) => <tr key={saleItem.productId + '-' + (saleItem.variantId ?? '') + '-' + saleItem.quantity}><td>{saleItem.name}{saleItem.variantColor ? ` · ${saleItem.variantColor}` : ''}</td><td>{saleItem.sku}</td><td className="align-right">{saleItem.quantity}</td><td className="align-right">{formatMoney(saleItem.price, settings)}</td><td className="align-right">{formatMoney(saleItem.quantity * saleItem.price, settings)}</td></tr>)}<tr className="compound-total"><td colSpan={4} className="align-right">Total</td><td className="align-right"><strong>{formatMoney(items.reduce((sum, i) => sum + i.quantity * i.price, 0), settings)}</strong></td></tr></tbody></table></div></td></tr>}</>} )}</tbody></table>{visible.length === 0 && <div className="no-results"><ReceiptText size={23} /><strong>No hay movimientos</strong><span>Registra una operación para comenzar.</span></div>}</div></section></>
 }
 
 function InventoryPage({ projectId, products, entries, exits, setEntries, setExits, settings, onAddProduct, onEditProduct, onDeleteProduct }: { projectId: string | null; products: Product[]; entries: Movement[]; exits: Movement[]; setEntries: (value: Movement[]) => void; setExits: (value: Movement[]) => void; settings: Settings; onAddProduct: () => void; onEditProduct: (product: Product) => void; onDeleteProduct: (product: Product) => Promise<void> }) {
-  const [tab, setTab] = useState<'products' | 'entries' | 'exits' | 'stock'>('products'); const [search, setSearch] = useState(''); const [movementModal, setMovementModal] = useState<'entry' | 'exit' | null>(null); const [movementChoiceOpen, setMovementChoiceOpen] = useState(false)
+  const [tab, setTab] = useState<'products' | 'entries' | 'exits' | 'stock'>('products'); const [search, setSearch] = useState(''); const [movementModal, setMovementModal] = useState<'entry' | 'exit' | null>(null); const [movementChoiceOpen, setMovementChoiceOpen] = useState(false); const [movementOrder, setMovementOrder] = useState<'fecha-desc' | 'fecha-asc' | 'cantidad-desc' | 'cantidad-asc' | 'producto-asc'>('fecha-desc')
   const visible = products.filter((product) => `${product.name} ${product.sku}`.toLowerCase().includes(search.toLowerCase()))
   const stockFor = (id: string) => entries.filter((item) => item.productId === id).reduce((sum, item) => sum + item.quantity, 0) - exits.filter((item) => item.productId === id).reduce((sum, item) => sum + item.quantity, 0)
   const addMovement = async (event: FormEvent<HTMLFormElement>) => {
@@ -744,7 +960,105 @@ function InventoryPage({ projectId, products, entries, exits, setEntries, setExi
     }
     setMovementModal(null)
   }
-  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL DE INVENTARIO</p><h1>Inventario</h1><p className="subheading">Organiza productos y existencias reales.</p></div><button className="primary-button" onClick={() => tab === 'products' ? onAddProduct() : setMovementChoiceOpen(true)}><Plus size={18} /> {tab === 'products' ? 'Añadir producto' : 'Registrar movimiento'}</button></section><div className="inventory-tabs"><button className={tab === 'products' ? 'selected' : ''} onClick={() => setTab('products')}>Productos</button><button className={tab === 'entries' ? 'selected' : ''} onClick={() => setTab('entries')}>Entradas</button><button className={tab === 'exits' ? 'selected' : ''} onClick={() => setTab('exits')}>Salidas</button><button className={tab === 'stock' ? 'selected' : ''} onClick={() => setTab('stock')}>Stock</button></div>{tab === 'products' ? <section className="panel inventory-panel"><div className="panel-heading"><div><h2>Productos</h2><p>{visible.length} productos encontrados</p></div><label className="search-field inventory-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nombre o código" /></label></div><div className="product-grid">{visible.map((product) => { const stock = stockFor(product.id); return <article className="product-card" key={product.id}><div className="product-card-top"><span className="product-avatar"><Package size={18} /></span><div><button className="edit-product-button" aria-label="Editar producto" onClick={() => onEditProduct(product)}><Edit3 size={14} /></button><button className="delete-product-button" aria-label="Eliminar producto" onClick={() => void onDeleteProduct(product)}><Trash2 size={14} /></button></div></div><h3>{product.name}</h3><p>{product.sku}</p><strong>{formatMoney(product.price, settings)}</strong><span className={`stock-note ${stock < 0 ? 'stock-note-negative' : stock === 0 ? 'stock-note-empty' : 'stock-note-ok'}`}>{stock} unidades en stock</span></article> })}</div></section> : tab === 'stock' ? <section className="panel inventory-table-panel"><div className="panel-heading"><h2>Stock actual</h2></div><div className="finance-table-wrap"><table><thead><tr><th>Código</th><th>Producto</th><th className="align-right">Entradas</th><th className="align-right">Salidas</th><th className="align-right">Stock</th></tr></thead><tbody>{products.map((product) => { const incoming = entries.filter((item) => item.productId === product.id).reduce((sum, item) => sum + item.quantity, 0); const outgoing = exits.filter((item) => item.productId === product.id).reduce((sum, item) => sum + item.quantity, 0); const stock = incoming - outgoing; return <tr key={product.id}><td>{product.sku}</td><td><strong>{product.name}</strong></td><td className="align-right">{incoming}</td><td className="align-right">{outgoing}</td><td className={`align-right stock-value ${stock < 0 ? 'stock-negative' : stock === 0 ? 'stock-empty' : ''}`}><strong>{stock}</strong></td></tr> })}</tbody></table></div></section> : <section className="panel inventory-table-panel"><div className="panel-heading"><h2>{tab === 'entries' ? 'Entradas' : 'Salidas'}</h2></div><div className="finance-table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Fecha</th></tr></thead><tbody>{(tab === 'entries' ? entries : exits).map((movement) => <tr key={movement.id}><td>{products.find((product) => product.id === movement.productId)?.name ?? 'Producto no encontrado'}</td><td>{movement.quantity}</td><td>{formatDate(movement.date)}</td></tr>)}</tbody></table></div></section>}{movementChoiceOpen && <MovementChoiceModal onClose={() => setMovementChoiceOpen(false)} onSelect={(type) => { setMovementChoiceOpen(false); setMovementModal(type) }} />}{movementModal && <MovementModal type={movementModal} products={products} onClose={() => setMovementModal(null)} onSubmit={addMovement} />}</>
+  return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL DE INVENTARIO</p><h1>Inventario</h1><p className="subheading">Organiza productos y existencias reales.</p></div><button className="primary-button" onClick={() => tab === 'products' ? onAddProduct() : setMovementChoiceOpen(true)}><Plus size={18} /> {tab === 'products' ? 'Añadir producto' : 'Registrar movimiento'}</button></section><div className="inventory-tabs"><button className={tab === 'products' ? 'selected' : ''} onClick={() => setTab('products')}>Productos</button><button className={tab === 'entries' ? 'selected' : ''} onClick={() => setTab('entries')}>Entradas</button><button className={tab === 'exits' ? 'selected' : ''} onClick={() => setTab('exits')}>Salidas</button><button className={tab === 'stock' ? 'selected' : ''} onClick={() => setTab('stock')}>Stock</button></div>{tab === 'products' ? <section className="panel inventory-panel"><div className="panel-heading"><div><h2>Productos</h2><p>{visible.length} productos encontrados</p></div><label className="search-field inventory-search"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar por nombre o código" /></label></div><div className="product-grid">{visible.map((product) => { const stock = stockFor(product.id); return <article className="product-card" key={product.id}><div className="product-card-top"><span className="product-avatar"><Package size={18} /></span><div><button className="edit-product-button" aria-label="Editar producto" onClick={() => onEditProduct(product)}><Edit3 size={14} /></button><button className="delete-product-button" aria-label="Eliminar producto" onClick={() => void onDeleteProduct(product)}><Trash2 size={14} /></button></div></div><h3>{product.name}</h3><p>{product.sku}</p><strong>{formatMoney(product.price, settings)}</strong><span className={`stock-note ${stock < 0 ? 'stock-note-negative' : stock === 0 ? 'stock-note-empty' : 'stock-note-ok'}`}>{stock} unidades en stock</span></article> })}</div></section> : tab === 'stock' ? <StockTable products={products} entries={entries} exits={exits} /> : (() => {
+  const movements = tab === 'entries' ? entries : exits
+  const orderedMovements = movements.slice().sort((a, b) => {
+    if (movementOrder === 'fecha-desc') return new Date(b.date).getTime() - new Date(a.date).getTime()
+    if (movementOrder === 'fecha-asc') return new Date(a.date).getTime() - new Date(b.date).getTime()
+    if (movementOrder === 'cantidad-desc') return b.quantity - a.quantity
+    if (movementOrder === 'cantidad-asc') return a.quantity - b.quantity
+    const nameA = (a.productLabel ?? products.find((product) => product.id === a.productId)?.name ?? '').toLowerCase()
+    const nameB = (b.productLabel ?? products.find((product) => product.id === b.productId)?.name ?? '').toLowerCase()
+    return nameA.localeCompare(nameB)
+  })
+  return (
+    <section className="panel inventory-table-panel"><div className="panel-heading"><div><h2>{tab === 'entries' ? 'Entradas' : 'Salidas'}</h2></div><label className="order-select"><span>Ordenar por</span><select value={movementOrder} onChange={(event) => setMovementOrder(event.target.value as any)} aria-label="Ordenar movimientos"><option value="fecha-desc">Más reciente primero</option><option value="fecha-asc">Más antiguo primero</option><option value="cantidad-desc">Mayor cantidad primero</option><option value="cantidad-asc">Menor cantidad primero</option><option value="producto-asc">Por producto A-Z</option></select></label></div><div className="finance-table-wrap"><table><thead><tr><th>Producto</th><th>Cantidad</th><th>Fecha</th></tr></thead><tbody>{orderedMovements.map((movement) => <tr key={movement.id}><td>{movement.productLabel ?? products.find((product) => product.id === movement.productId)?.name ?? 'Producto no encontrado'}</td><td>{movement.quantity}</td><td>{formatDate(movement.date)}</td></tr>)}</tbody></table></div></section>
+  )
+})()}{movementChoiceOpen && <MovementChoiceModal onClose={() => setMovementChoiceOpen(false)} onSelect={(type) => { setMovementChoiceOpen(false); setMovementModal(type) }} />}{movementModal && <MovementModal type={movementModal} products={products} onClose={() => setMovementModal(null)} onSubmit={addMovement} />}</>
+}
+
+export function StockTable({ products, entries, exits }: { products: Product[]; entries: Movement[]; exits: Movement[] }) {
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set())
+  const quantities = new Map<string, { incoming: number; outgoing: number }>()
+  const empty = { incoming: 0, outgoing: 0 }
+  for (const [movements, direction] of [[entries, 'incoming'], [exits, 'outgoing']] as const) {
+    for (const { productId, quantity } of movements) {
+      const totals = quantities.get(productId) ?? { ...empty }
+      totals[direction] += quantity
+      quantities.set(productId, totals)
+    }
+  }
+
+  const toggle = (id: string) => setExpandedIds((current) => {
+    const next = new Set(current)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+
+  return (
+    <section className="panel inventory-table-panel">
+      <div className="panel-heading"><h2>Stock actual</h2></div>
+      <div className="finance-table-wrap">
+        <table className="inventory-stock-table" aria-label="Stock actual">
+          <thead>
+            <tr>
+              <th scope="col">Código SKU</th>
+              <th scope="col">Producto</th>
+              <th scope="col" className="align-right">Entradas</th>
+              <th scope="col" className="align-right">Salidas</th>
+              <th scope="col" className="align-right">Stock actual</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...products].sort((a, b) => b.sku.localeCompare(a.sku, undefined, { numeric: true })).map((product) => {
+              const variants = (product.hasVariants ? product.variants ?? [] : []).map((variant) => ({
+                ...variant, ...(quantities.get(variant.id) ?? empty),
+              }))
+              const expanded = expandedIds.has(product.id)
+              const totals = variants.length
+                ? variants.reduce((sum, variant) => ({ incoming: sum.incoming + variant.incoming, outgoing: sum.outgoing + variant.outgoing }), empty)
+                : quantities.get(product.id) ?? empty
+              return (
+                <Fragment key={product.id}>
+                  <tr>
+                    <td>
+                      <div className="inventory-stock-code">
+                        {variants.length > 0 ? (
+                          <button type="button" className="inventory-stock-toggle" aria-label={`Variantes de ${product.name}`} aria-expanded={expanded} onClick={() => toggle(product.id)}>
+                            <ChevronDown size={16} aria-hidden="true" />
+                          </button>
+                        ) : <span className="inventory-stock-spacer" aria-hidden="true" />}
+                        {product.sku}
+                      </div>
+                    </td>
+                    <td><strong>{product.name}</strong></td>
+                    <StockQuantityCells {...totals} />
+                  </tr>
+                  {expanded && variants.map((variant) => (
+                    <tr className="inventory-stock-variant" key={variant.id}>
+                      <td><div className="inventory-stock-code"><span className="inventory-stock-branch" aria-hidden="true" />{variant.sku}</div></td>
+                      <td>{product.name} <span className="inventory-stock-color">· {variant.color}</span></td>
+                      <StockQuantityCells incoming={variant.incoming} outgoing={variant.outgoing} />
+                    </tr>
+                  ))}
+                </Fragment>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )
+}
+
+function StockQuantityCells({ incoming, outgoing }: { incoming: number; outgoing: number }) {
+  const stock = incoming - outgoing
+  return <>
+    <td className="align-right">{incoming}</td>
+    <td className="align-right">{outgoing}</td>
+    <td className={`align-right stock-value ${stock < 0 ? 'stock-negative' : stock === 0 ? 'stock-empty' : ''}`}><strong>{stock}</strong></td>
+  </>
 }
 
 function AgendaPage({ projectId }: { projectId: string | null }) {
@@ -779,8 +1093,159 @@ function SettingsPage({ settings, onMigrate, onSaveSettings }: { settings: Setti
   return <><section className="welcome-row settings-heading"><div><p className="eyebrow">PREFERENCIAS DEL ESPACIO</p><h1>Configuración</h1><p className="subheading">Personaliza la información de tu negocio.</p></div></section><form className="settings-layout" onSubmit={save}><div className="settings-main"><section className="panel settings-section"><div className="settings-section-heading"><h2>Información del negocio</h2></div><div className="settings-form-grid"><label>Nombre del negocio<input value={draft.businessName} onChange={(event) => update('businessName', event.target.value)} /></label><label>Responsable<input value={draft.ownerName} onChange={(event) => update('ownerName', event.target.value)} /></label><label>Correo<input type="email" value={draft.email} onChange={(event) => update('email', event.target.value)} /></label><label>Teléfono<input value={draft.phone} onChange={(event) => update('phone', event.target.value)} /></label></div></section><section className="panel settings-section"><div className="settings-section-heading"><h2>Preferencias regionales</h2></div><div className="settings-form-grid"><label>Moneda<select value={draft.currency} onChange={(event) => update('currency', event.target.value)}><option>USD - Dólar estadounidense</option><option>ARS - Peso argentino</option><option>COP - Peso colombiano</option><option>EUR - Euro</option></select></label><label>Zona horaria<select value={draft.timezone} onChange={(event) => update('timezone', event.target.value)}><option>GMT-3 · Buenos Aires</option><option>GMT-5 · Bogotá</option><option>GMT-4 · Caracas</option><option>GMT-4 · Santiago</option></select></label></div></section></div><aside className="settings-side"><section className="panel settings-section"><h2>Migración segura</h2><p>Importa una copia de los datos locales sin borrarlos.</p><button type="button" className="primary-button" onClick={() => void onMigrate()}>Importar datos locales</button></section><section className="panel settings-section"><div className="switch-row"><span><strong>Recordatorios</strong><small>Mostrar avisos de agenda</small></span><label><input type="checkbox" checked={draft.reminders} onChange={(event) => update('reminders', event.target.checked)} /><i /></label></div></section><button type="submit" className="primary-button" disabled={saving}><Save size={17} /> {saving ? 'Guardando…' : 'Guardar cambios'}</button>{saved && <p className="auth-message">Configuración guardada para tu cuenta. Se aplicará cada vez que inicies sesión.</p>}{saveMessage && <p className="auth-message settings-save-message">{saveMessage}</p>}</aside></form></>
 }
 
-function ProductModal({ product, onClose, onSubmit }: { product: Product | null; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
-  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><p className="eyebrow">CATÁLOGO</p><h2>{product ? 'Editar producto' : 'Agregar producto'}</h2></div><button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></div><form onSubmit={onSubmit}><label>Nombre del producto<input name="name" required defaultValue={product?.name ?? ''} /></label><div className="form-row"><label>SKU<input name="sku" required defaultValue={product?.sku ?? ''} /></label><label>Precio por unidad<input name="price" type="number" min="0.01" step="0.01" required defaultValue={product?.price ?? ''} /></label></div><div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button">Guardar producto</button></div></form></section></div>
+function ProductModal({ product, editingVariant, settings, onClose, onSubmit }: { product: Product | null; editingVariant: ProductVariant | null; settings: Settings; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+  const [variants, setVariants] = useState<ProductVariant[]>(product?.variants ?? [])
+  const [variantMenuOpen, setVariantMenuOpen] = useState(false)
+  const [variantMode, setVariantMode] = useState(!!product?.hasVariants || editingVariant !== null)
+  const [colorName, setColorName] = useState('')
+  const [colorPrice, setColorPrice] = useState('')
+  const [editingIndex, setEditingIndex] = useState<number | null>(null)
+  const baseSku = product?.sku ?? ''
+
+  useEffect(() => {
+    if (editingVariant) {
+      const index = variants.findIndex((item) => item.id === editingVariant.id)
+      setColorName(editingVariant.color)
+      setColorPrice(String(editingVariant.price))
+      setVariantMode(true)
+      setEditingIndex(index >= 0 ? index : null)
+    } else if (!product) {
+      setColorName('')
+      setColorPrice('')
+      setEditingIndex(null)
+    }
+  }, [product, editingVariant, variants])
+
+  const addVariant = () => {
+    const name = colorName.trim()
+    const price = Number(colorPrice)
+    if (!name || price <= 0) { window.alert('Ingresa un nombre de color y un precio válido.'); return }
+    const next = { id: `variant-${Date.now()}`, color: name, price, sku: `${baseSku}.${variants.length + 1}` }
+    if (editingIndex != null && editingIndex < variants.length) {
+      const nextVariants = [...variants]
+      nextVariants[editingIndex] = next
+      setVariants(nextVariants.map((v, i) => ({ ...v, sku: `${baseSku}.${i + 1}` })))
+      setEditingIndex(null)
+    } else {
+      setVariants([...variants, next])
+    }
+    setColorName('')
+    setColorPrice('')
+  }
+
+  const removeVariant = (index: number) => {
+    const next = variants.filter((_, i) => i !== index)
+    setVariants(next.map((v, i) => ({ ...v, sku: `${baseSku}.${i + 1}` })))
+    if (editingIndex != null && editingIndex >= index) setEditingIndex(null)
+  }
+
+  const editVariant = (index: number) => {
+    const variant = variants[index]
+    setColorName(variant.color)
+    setColorPrice(String(variant.price))
+    setEditingIndex(index)
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="modal" role="dialog" aria-modal="true">
+        <div className="modal-heading">
+          <div><p className="eyebrow">CATÁLOGO</p><h2>{product ? 'Editar producto' : 'Agregar producto'}</h2></div>
+          <button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        <form onSubmit={onSubmit}>
+          <label>Nombre del producto<input name="name" required defaultValue={product?.name ?? ''} /></label>
+          <div className="form-row">
+            <label>SKU<input name="sku" required defaultValue={product?.sku ?? ''} /></label>
+            <label>Precio por unidad<input name="price" type="number" min="0.01" step="0.01" required defaultValue={product?.price ?? ''} /></label>
+          </div>
+          <section className="variants-section">
+            {/* Botón desplegable llamado "Variante" */}
+            <button type="button" onClick={() => setVariantMenuOpen(!variantMenuOpen)} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 14px', border: '1px solid rgba(147,197,253,.22)', borderRadius: 10, background: 'rgba(147,197,253,.06)', color: '#eaf3ff', fontSize: 13, fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Tag size={13} style={{ color: '#38bdf8' }} />
+                <span>Variante</span>
+              </div>
+              <ChevronDown size={13} style={{ color: '#9db4d4', transform: variantMenuOpen ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform .2s ease' }} />
+            </button>
+
+            {variantMenuOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '10px 14px 14px 14px', borderTop: '1px solid rgba(147,197,253,.14)', marginTop: 8 }}>
+                {/* Opción con casilla llamada "Color" — ícono a la izquierda, texto al centro, casilla a la derecha */}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', border: '1px solid rgba(147,197,253,.18)', borderRadius: 10, background: 'rgba(147,197,253,.06)', cursor: 'pointer', width: '100%' }} onClick={(event) => { event.preventDefault(); setVariantMode(!variantMode); }}>
+                  <span className="product-color-icon" aria-hidden="true"><Pipette size={15} /></span>
+                  <span style={{ fontSize: 13, color: '#eaf3ff', fontWeight: 600, flex: 1 }}>Color</span>
+                  <div className="custom-checkbox" style={{ flexShrink: 0 }}>
+                    <input type="checkbox" checked={variantMode} onChange={() => setVariantMode(!variantMode)} style={{ position: 'absolute', opacity: 0, width: 0, height: 0 }} />
+                    <span className="custom-checkbox-mark" style={{ width: 20, height: 20, borderRadius: 6, border: `2px solid ${variantMode ? '#38bdf8' : 'rgba(147,197,253,.45)' }}`, background: variantMode ? '#38bdf8' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all .2s ease' }}>
+                      {variantMode && <span style={{ color: '#fff', fontWeight: 800, fontSize: 12 }}>✓</span>}
+                    </span>
+                  </div>
+                </label>
+
+                {variantMode && (
+                  <>
+                    {/* Campos de nombre y precio al activar */}
+                    <div className="form-row" style={{ gap: 10 }}>
+                      <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <span style={{ fontSize: 11, color: '#9db4d4', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.4px' }}>Nombre del color</span>
+                        <input name="colorName" value={colorName} onChange={(event) => setColorName(event.target.value)} style={{ height: 36, border: '1px solid rgba(147,197,253,.22)', borderRadius: 8, outline: 0, padding: '0 11px', color: '#eaf3ff', background: 'rgba(10,25,56,.6)', fontSize: 12 }} />
+                      </label>
+                      <label style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <span style={{ fontSize: 11, color: '#9db4d4', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.4px' }}>Precio</span>
+                        <input name="colorPrice" type="number" min="0.01" step="0.01" value={colorPrice} onChange={(event) => setColorPrice(event.target.value)} style={{ height: 36, border: '1px solid rgba(147,197,253,.22)', borderRadius: 8, outline: 0, padding: '0 11px', color: '#eaf3ff', background: 'rgba(10,25,56,.6)', fontSize: 12 }} />
+                      </label>
+                      <button type="button" className="primary-button" onClick={addVariant} style={{ height: 36, padding: '0 18px', fontSize: 12, fontWeight: 600, background: 'linear-gradient(135deg,#2563eb,#1d4ed8)', boxShadow: '0 8px 24px rgba(37,99,235,.35)' }}>{editingIndex != null ? 'Guardar cambios' : 'Guardar color'}</button>
+                    </div>
+
+                    {variants.length > 0 && (
+                      <div className="product-color-panel">
+                        <table className="product-color-table">
+                          <caption>Colores guardados</caption>
+                          <thead>
+                            <tr>
+                              <th scope="col">Color</th>
+                              <th scope="col" className="product-color-price">Precio</th>
+                              <th scope="col" className="product-color-actions">Acciones</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {variants.map((variant, index) => (
+                              <tr key={variant.id}>
+                                <td>
+                                  <span className="product-color-name">
+                                    <span className="product-color-icon" aria-hidden="true"><SwatchBook size={14} /></span>
+                                    <span>{variant.color}</span>
+                                  </span>
+                                </td>
+                                <td className="product-color-price">{formatMoney(variant.price, settings)}</td>
+                                <td className="product-color-actions">
+                                  <button type="button" className="product-color-edit" onClick={() => editVariant(index)} aria-label={`Editar color ${variant.color}`} title={`Editar color ${variant.color}`}>
+                                    <Edit3 size={14} aria-hidden="true" />
+                                  </button>
+                                  <button type="button" className="product-color-remove" onClick={() => removeVariant(index)} aria-label={`Eliminar color ${variant.color}`} title={`Eliminar color ${variant.color}`}>
+                                    <Trash2 size={15} aria-hidden="true" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+          <input type="hidden" name="hasVariants" value={variantMode ? '1' : '0'} />
+          <input type="hidden" name="variantType" value={variantMode ? 'color' : ''} />
+          <input type="hidden" name="variants" value={JSON.stringify(variants)} />
+          <div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button">Guardar producto</button></div>
+        </form>
+      </section>
+    </div>
+  )
 }
 
 function MovementChoiceModal({ onClose, onSelect }: { onClose: () => void; onSelect: (type: 'entry' | 'exit') => void }) {
@@ -790,7 +1255,13 @@ function MovementChoiceModal({ onClose, onSelect }: { onClose: () => void; onSel
 
 function MovementModal({ type, products, onClose, onSubmit }: { type: 'entry' | 'exit'; products: Product[]; onClose: () => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   // Portal al body: el backdrop fixed queda anclado al viewport y no se desplaza con el scroll de la lista.
-  return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><p className="eyebrow">INVENTARIO</p><h2>Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</h2></div><button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></div><form onSubmit={onSubmit}><label>Producto<select name="productId" defaultValue={products[0]?.id} required>{products.map((product) => <option key={product.id} value={product.id}>{product.sku} · {product.name}</option>)}</select></label><div className="form-row"><label>Cantidad<input name="quantity" type="number" min="1" required /></label><label>Fecha<input name="date" type="date" defaultValue={today()} required /></label></div><div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button">Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</button></div></form></section></div>, document.body)
+  const options = products.flatMap((product) => {
+    if (product.hasVariants && product.variants?.length) {
+      return product.variants.map((variant) => ({ id: variant.id, label: `${variant.sku} · ${product.name} (${variant.color})` }))
+    }
+    return [{ id: product.id, label: `${product.sku} · ${product.name}` }]
+  })
+  return createPortal(<div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}><section className="modal" role="dialog" aria-modal="true"><div className="modal-heading"><div><p className="eyebrow">INVENTARIO</p><h2>Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</h2></div><button className="close-button" onClick={onClose} aria-label="Cerrar"><X size={18} /></button></div><form onSubmit={onSubmit}><label>Producto<select name="productId" defaultValue={options[0]?.id} required>{options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label><div className="form-row"><label>Cantidad<input name="quantity" type="number" min="1" required /></label><label>Fecha<input name="date" type="date" defaultValue={today()} required /></label></div><div className="modal-actions"><button type="button" className="cancel-button" onClick={onClose}>Cancelar</button><button type="submit" className="primary-button">Registrar {type === 'entry' ? 'Entrada' : 'Salida'}</button></div></form></section></div>, document.body)
 }
 
 export default App
