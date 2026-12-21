@@ -415,7 +415,7 @@ function App() {
         if (supabase) {
           const { data, error } = await createCompoundSaleTransaction(selectedProjectId, {
             client, category, transaction_date: date, amount: total, account,
-            items: compoundItems.map((item) => ({ productId: item.variantId ?? item.productId, variantColor: item.variantColor ?? null, quantity: item.quantity, unitPrice: item.price, subtotal: item.quantity * item.price })),
+            items: compoundItems.map((item) => ({ productId: item.productId, variantId: item.variantId ?? null, variantColor: item.variantColor ?? null, quantity: item.quantity, unitPrice: item.price, subtotal: item.quantity * item.price })),
           })
           if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
           const tx: Transaction = {
@@ -426,14 +426,14 @@ function App() {
           }
           setTransactions((current) => [tx, ...current])
           for (const item of compoundItems) {
-            setExits((current) => [...current, { id: `exit-${Date.now()}-${item.productId}-${item.variantId ?? ''}`, productId: item.variantId ?? item.productId, quantity: item.quantity, date }])
+            setExits((current) => [...current, { id: `exit-${Date.now()}-${item.productId}-${item.variantId ?? ''}`, productId: item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
           }
         } else {
           const id = `tx-${Date.now()}`
           const tx: Transaction = { id, title, client, productId: null, quantity: compoundItems.reduce((s, i) => s + i.quantity, 0), category, date, amount: total, type: 'income', account, saleType: isCompound ? 'compound' : 'individual', compoundItems }
           setTransactions((current) => [tx, ...current])
           for (const item of compoundItems) {
-            setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.variantId ?? item.productId, quantity: item.quantity, date }])
+            setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
           }
         }
       } else {
@@ -509,7 +509,7 @@ function App() {
         }
         setTransactions((current) => [tx, ...current])
         for (const item of compoundItems) {
-          setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.variantId ?? item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
+          setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
         }
       } else {
         // Ingreso simple individual: un producto desde compoundItems, monto manual.
