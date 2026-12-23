@@ -82,6 +82,12 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
   const [submitError, setSubmitError] = useState('')
   const [saving, setSaving] = useState(false)
   const [saleItems, setSaleItems] = useState<SaleItem[]>([])
+  const [specialShirtItems, setSpecialShirtItems] = useState<{ id: string; variantId: string; quantity: number; amount: number }[]>([])
+  const sortedProducts = products.slice().sort((a, b) => {
+    const skuCmp = a.sku.localeCompare(b.sku, undefined, { numeric: true, sensitivity: 'base' })
+    if (skuCmp !== 0) return skuCmp
+    return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+  })
   const pending = useRef(false)
 
   useEffect(() => {
@@ -105,7 +111,8 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
   const itemsTotal = saleItems.reduce((sum, item) => sum + item.quantity * item.price, 0)
   const itemPrice = productVariant?.price ?? selectedProduct.price
   const amountValue = Number(amount)
-  const finalAmount = income ? itemsTotal : simpleIncome ? amountValue || 0 : units * itemPrice
+  const specialTotal = specialShirtItems.reduce((sum, item) => sum + item.amount, 0)
+  const finalAmount = income ? itemsTotal : simpleIncome ? amountValue || 0 : special ? specialTotal : units * itemPrice
   const accountField = <label>Cuenta<select name="account" defaultValue="Efectivo"><option>Efectivo</option><option>Nequi</option><option>Banco</option></select></label>
   const dateField = <label>Fecha<input name="date" type="date" defaultValue={defaultDate} required /></label>
   const amountField = (label: string) => <label>{label}<input name="amount" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
@@ -151,9 +158,34 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
     }))
   }
 
+  const addShirtSaleItem = () => {
+    if (!selectedVariant) return
+    const qty = Math.max(1, units)
+    if (qty > selectedVariant.stock) return
+    const amt = Number(amount)
+    if (!amt || amt <= 0) return
+
+    const exists = specialShirtItems.find((item) => item.variantId === selectedVariant.id)
+    if (exists) {
+      setSpecialShirtItems(specialShirtItems.map((item) =>
+        item.variantId === selectedVariant.id ? { ...item, quantity: item.quantity + qty, amount: item.amount + amt } : item
+      ))
+    } else {
+      setSpecialShirtItems([...specialShirtItems, { id: `shirt-item-${Date.now()}`, variantId: selectedVariant.id, quantity: qty, amount: amt }])
+    }
+    setQuantity('1')
+    setAmount('')
+    setSelectedVariantId('')
+  }
+
+  const removeShirtSaleItem = (id: string) => {
+    setSpecialShirtItems(specialShirtItems.filter((item) => item.id !== id))
+  }
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (pending.current || (special && (!selectedVariant || exceedsStock))) return
+    if (pending.current) return
+    if (special && specialShirtItems.length === 0) { setSubmitError('Agrega al menos una camiseta al ingreso.'); return }
     if (simpleIncome && (!amountValue || amountValue <= 0)) { setSubmitError('Ingresa un monto final válido.'); return }
     const form = new FormData(event.currentTarget)
     pending.current = true
@@ -162,6 +194,9 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
     try {
       if ((income || simpleIncome) && saleItems.length > 0) {
         form.append('compoundItems', JSON.stringify(saleItems))
+      }
+      if (special && specialShirtItems.length > 0) {
+        form.append('specialShirtItems', JSON.stringify(specialShirtItems))
       }
       const error = await onSubmit(form)
       if (error) {
@@ -181,7 +216,7 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
   const isSameProductInList = saleItems.some((i) => i.productId === selectedProduct.id && (!selectedProduct.hasVariants || !selectedProduct.variants || selectedProduct.variants.length === 0 || saleItems.find((ii) => ii.productId === selectedProduct.id && ii.variantId === (selectedProduct.variants?.find((v) => v.id === selectedVariantId)?.id ?? null))))
   const variantRequired = selectedProduct.hasVariants && selectedProduct.variants && selectedProduct.variants.length > 0 && !productVariant
   const addButtonDisabled = !hasProducts || (!canAddItems && saleItems.length > 0) || (canAddItems && isSameProductInList) || variantRequired
-  const submitDisabled = saving || (!expense && (special ? !selectedVariant || exceedsStock : (income || simpleIncome) ? saleItems.length === 0 : (!amountValue || amountValue <= 0 || !selectedProduct)))
+  const submitDisabled = saving || (!expense && (special ? specialShirtItems.length === 0 : (income || simpleIncome) ? saleItems.length === 0 : (!amountValue || amountValue <= 0 || !selectedProduct)))
 
   return <div className="modal-backdrop transaction-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section className="modal transaction-modal" role="dialog" aria-modal="true" aria-labelledby="transaction-title" onKeyDown={(event) => { if (event.key === 'Escape') close() }}>
@@ -215,32 +250,67 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
             </> : <>
               <div className="form-row"><label>Cliente<input name="client" required placeholder="Nombre del cliente" /></label>{dateField}</div>
               {special ? <>
-                <label>Camiseta (referencia, talla y color)
-                  <select name="variantId" required disabled={!availableVariants.length} value={selectedVariant?.id ?? ''} onChange={(event) => { setVariantId(event.target.value); setQuantity('1') }}>
-                    <option value="">Selecciona una variante</option>
-                    {catalog?.data?.references.map((reference) => {
-                      const variants = availableVariants.filter((variant) => variant.reference_id === reference.id)
-                      return variants.length > 0 && <optgroup key={reference.id} label={reference.name}>
-                        {variants.map((variant) => <option key={variant.id} value={variant.id}>{variant.size} · {variant.color?.name ?? 'Sin color'} · {variant.stock} disponibles</option>)}
-                      </optgroup>
-                    })}
-                  </select>
-                </label>
+                <div className="form-row">
+                  <label>Camiseta (referencia, talla y color)
+                    <select value={selectedVariant?.id ?? ''} onChange={(event) => { setVariantId(event.target.value); setQuantity('1') }}>
+                      <option value="">Selecciona una variante</option>
+                      {catalog?.data?.references.slice().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).map((reference) => {
+                        const variants = availableVariants.filter((variant) => variant.reference_id === reference.id).slice().sort((a, b) => {
+                          const sizeCmp = (a.size ?? '').localeCompare(b.size ?? '', undefined, { numeric: true, sensitivity: 'base' })
+                          if (sizeCmp !== 0) return sizeCmp
+                          return (a.color?.name ?? '').localeCompare(b.color?.name ?? '', undefined, { sensitivity: 'base' })
+                        })
+                        return variants.length > 0 && <optgroup key={reference.id} label={reference.name}>
+                          {variants.map((variant) => <option key={variant.id} value={variant.id}>{variant.size} · {variant.color?.name ?? 'Sin color'} · {variant.stock} disponibles</option>)}
+                        </optgroup>
+                      })}
+                    </select>
+                  </label>
+                  {quantityField(selectedVariant?.stock)}
+                  {amountField('Monto')}
+                  <button type="button" className="add-sale-item-button" onClick={addShirtSaleItem} disabled={!selectedVariant || exceedsStock || !amount || Number(amount) <= 0} aria-label="Agregar camiseta al ingreso"><Plus size={14} /></button>
+                </div>
                 {!supabase ? <p className="transaction-warning">El inventario especial requiere una conexión con Supabase.</p>
                   : !catalog ? <p role="status">Cargando inventario de camisetas…</p>
                   : catalog.error ? <div className="transaction-warning"><p role="alert">{catalog.error}</p><button className="cancel-button" type="button" onClick={reloadCatalog}>Reintentar</button></div>
                   : !availableVariants.length ? <p className="transaction-warning">No hay camisetas con stock disponible en este proyecto.</p> : null}
-                <div className="form-row">{quantityField(selectedVariant?.stock)}{amountField('Monto total de la venta')}</div>
                 {exceedsStock && <p className="transaction-warning" role="alert">Stock insuficiente. Disponible: {selectedVariant.stock} unidades.</p>}
+                {specialShirtItems.length > 0 && <>
+                  <div className="sale-items-list">
+                    <p className="sale-items-label">Camisetas del ingreso ({specialShirtItems.reduce((sum, i) => sum + i.quantity, 0)} ud.)</p>
+                    <table className="sale-items-table">
+                      <thead>
+                        <tr><th>Camiseta</th><th className="align-right">Cant.</th><th className="align-right">Monto</th><th className="align-right"></th></tr>
+                      </thead>
+                      <tbody>
+                        {specialShirtItems.map((item) => {
+                          const variant = availableVariants.find((v) => v.id === item.variantId)
+                          return (
+                            <tr key={item.id} className="sale-item-row">
+                              <td className="product-cell">{variant ? `${variant.size} · ${variant.color?.name ?? 'Sin color'}` : 'Camiseta'}</td>
+                              <td className="align-right">{item.quantity}</td>
+                              <td className="align-right">{formatAmount(item.amount)}</td>
+                              <td className="align-right"><button type="button" className="icon-button danger" onClick={() => removeShirtSaleItem(item.id)} aria-label="Quitar camiseta del ingreso"><X size={12} /></button></td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                    <div className="sale-items-total">
+                      <span>Total del ingreso especial</span>
+                      <strong>{formatAmount(specialShirtItems.reduce((sum, i) => sum + i.amount, 0))}</strong>
+                    </div>
+                  </div>
+                </>}
                 {accountField}
               </> : <>
                 <div className="form-row">
-                  <label>Producto<select name="productId" required value={selectedProduct?.id ?? ''} onChange={(event) => { setProductId(event.target.value); setSelectedVariantId('') }} disabled={!hasProducts}>{products.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · {formatAmount(product.price)}</option>)}</select></label>
+                  <label>Producto<select name="productId" required value={selectedProduct?.id ?? ''} onChange={(event) => { setProductId(event.target.value); setSelectedVariantId('') }} disabled={!hasProducts}>{sortedProducts.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · {formatAmount(product.price)}</option>)}</select></label>
                   {selectedProduct.hasVariants && selectedProduct.variants && selectedProduct.variants.length > 0 && <>
                     <label>Variante
                       <select value={selectedVariantId} onChange={(event) => setSelectedVariantId(event.target.value)}>
                         <option value="">Selecciona una variante</option>
-                        {selectedProduct.variants.map((v) => <option key={v.id} value={v.id}>{v.color} · {formatAmount(v.price)}</option>)}
+                        {selectedProduct.variants.slice().sort((a, b) => a.color.localeCompare(b.color, undefined, { sensitivity: 'base' })).map((v) => <option key={v.id} value={v.id}>{v.color} · {formatAmount(v.price)}</option>)}
                       </select>
                     </label>
                   </>}
@@ -280,7 +350,8 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
               {simpleIncome && saleItems.length > 0 && <small>{saleItems.map(i => i.quantity + '× ' + i.name + (i.variantColor ? ' (' + i.variantColor + ')' : '')).join(' + ')} · monto manual al guardar</small>}
               {simpleIncome && saleItems.length === 0 && <small>Selecciona productos y agrégalos con "+". El monto final se escribe manualmente.</small>}
               {mode.id === 'simpleIncome' && <small>El monto que escribas es el valor final; no se multiplica por la cantidad.</small>}
-              {special && <small>El monto es el total cobrado. Al guardar se registrará una salida de la cantidad indicada en el inventario de camisetas.</small>}
+              {special && specialShirtItems.length > 0 && <small>{specialShirtItems.map(i => `${i.quantity}× ${availableVariants.find((v) => v.id === i.variantId)?.size ?? ''}`).join(' + ')} · total {formatAmount(specialTotal)}</small>}
+              {special && specialShirtItems.length === 0 && <small>Selecciona una camiseta, cantidad y monto, luego agrégala con "+".</small>}
               {expense && <small>Este valor se registrará como gasto.</small>}
             </div>
             {submitError && <p className="transaction-warning" role="alert">{submitError}</p>}

@@ -160,6 +160,27 @@ export async function createShirtSaleTransaction(projectId: string, sale: {
   return { data: data as FinancialTransactionRow | null, error }
 }
 
+export async function createCompoundShirtSaleTransaction(projectId: string, sale: {
+  client: string
+  transaction_date: string
+  account: string
+  items: { variantId: string; quantity: number; amount: number }[]
+}) {
+  if (!supabase) return { data: null, error: new Error('Supabase no está configurado') }
+  const { data, error } = await supabase.rpc('create_compound_shirt_sale_transaction', {
+    p_project_id: projectId,
+    p_client: sale.client,
+    p_transaction_date: sale.transaction_date,
+    p_account: sale.account,
+    p_items: sale.items.map((item) => ({
+      variant_id: item.variantId,
+      quantity: item.quantity,
+      amount: item.amount,
+    })),
+  })
+  return { data: data as { sales: FinancialTransactionRow[]; count: number } | null, error }
+}
+
 export async function deleteFinancialTransaction(id: number | string) {
   if (!supabase) return { error: new Error('Supabase no está configurado') }
   const { error } = await supabase.from('financial_transactions').delete().eq('id', id)

@@ -208,25 +208,6 @@
 .welcome-screen .welcome-final,
 .welcome-screen .welcome-footer{position:relative;z-index:1}
 
-/* Resplandor que sigue al cursor: capa fija DETRÁS del fondo del <main>.
-   z-index:0 quedaba tapado por el fondo degradado del propio elemento,
-   así que va con -1 y el fondo pasa a transparent en el bloque de abajo. */
-.cursor-glow{
-  position:fixed;inset:0;z-index:-1;pointer-events:none;
-  background:
-    radial-gradient(1100px 620px at 85% -10%, rgba(59,130,246,.38), transparent 60%),
-    radial-gradient(900px 560px at -10% 25%, rgba(14,165,233,.28), transparent 55%),
-    radial-gradient(800px 600px at 60% 110%, rgba(99,102,241,.30), transparent 60%),
-    linear-gradient(160deg,#030b24 0%,#071a3f 45%,#0a2557 100%);
-}
-.cursor-glow::after{
-  content:'';position:absolute;top:0;left:0;width:260px;height:260px;border-radius:50%;
-  background:radial-gradient(circle, rgba(147,197,253,.34), rgba(96,165,250,.14) 45%, transparent 70%);
-  transform:translate3d(calc(var(--cursor-x,50vw) - 130px), calc(var(--cursor-y,50vh) - 130px), 0);
-  will-change:transform;
-}
-.welcome-screen{background:transparent}
-
 /* Animación de aparición al hacer scroll (IntersectionObserver contra la ventana).
    Se usa transform (soporte universal) en vez de translate/scale independientes. */
 .welcome-screen [data-reveal]{opacity:0;transform:translateY(36px);transition:opacity .85s ease,transform .85s ease}
@@ -406,13 +387,6 @@ th{color:#7d9cc4}
 .empty-icon{background:rgba(56,189,248,.14);color:#7dd3fc}
 .delete-product-button:hover{background:var(--expense-soft)}
 
-/* Resplandor del cursor en toda la app (260px, transform, interpolación 0.22) */
-.app-cursor-glow{
-  position:fixed;top:0;left:0;width:260px;height:260px;border-radius:50%;z-index:0;pointer-events:none;
-  background:radial-gradient(circle, rgba(147,197,253,.30), rgba(96,165,250,.12) 45%, transparent 70%);
-  transform:translate3d(calc(var(--cursor-x,50vw) - 130px), calc(var(--cursor-y,50vh) - 130px), 0);
-  will-change:transform;
-}
 .app-shell .sidebar,.app-shell .main-content{position:relative;z-index:1}
 .public-screen{position:relative}
 

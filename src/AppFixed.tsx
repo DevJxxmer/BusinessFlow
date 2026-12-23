@@ -9,8 +9,8 @@ import {
 import { CamisetasPage } from './components/SpecialInventory/CamisetasPage'
 import { TransactionModal } from './components/TransactionModal'
 import {
-  createAgendaEvent, createFinancialTransaction, createInventoryMovement,
-  archiveCatalogProduct, createCompoundSaleTransaction, createProject, createSaleTransaction, createShirtSaleTransaction, deleteFinancialTransaction,
+  createAgendaEvent, createCompoundShirtSaleTransaction, createFinancialTransaction, createInventoryMovement,
+  archiveCatalogProduct, createCompoundSaleTransaction, createProject, createSaleTransaction, deleteFinancialTransaction,
   deleteSaleTransaction, deleteProject, getAgendaEvents,
   getFinancialTransactions, getInventoryMovements, getProducts, getProjects,
   getUserSettings, migrateLocalData, resetPasswordForEmail, saveCatalogProduct, saveUserSettings,
@@ -274,38 +274,6 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [settings, accountId, settingsOwnerId])
 
-  useEffect(() => {
-    const finePointer = window.matchMedia('(hover: hover)').matches
-    if (!finePointer) return
-    const root = document.documentElement
-    let raf = 0
-    let targetX = window.innerWidth / 2
-    let targetY = window.innerHeight / 2
-    let currentX = targetX
-    let currentY = targetY
-    const tick = () => {
-      currentX += (targetX - currentX) * 0.22
-      currentY += (targetY - currentY) * 0.22
-      root.style.setProperty('--cursor-x', `${currentX}px`)
-      root.style.setProperty('--cursor-y', `${currentY}px`)
-      if (Math.abs(targetX - currentX) > 0.5 || Math.abs(targetY - currentY) > 0.5) {
-        raf = requestAnimationFrame(tick)
-      } else {
-        raf = 0
-      }
-    }
-    const onPointerMove = (event: PointerEvent) => {
-      targetX = event.clientX
-      targetY = event.clientY
-      if (!raf) raf = requestAnimationFrame(tick)
-    }
-    window.addEventListener('pointermove', onPointerMove, { passive: true })
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove)
-      if (raf) cancelAnimationFrame(raf)
-    }
-  }, [])
-
   const totals = useMemo(() => transactions.reduce((result, item) => ({ ...result, [item.type]: result[item.type] + item.amount }), { income: 0, expense: 0 }), [transactions])
 
   const saveSettings = async (nextSettings: Settings): Promise<string | null> => {
@@ -354,12 +322,12 @@ function App() {
 
   if (!isAuthenticated) {
     if (publicScreen === 'welcome') return <WelcomeScreen onStart={() => setPublicScreen('login')} onSignup={() => { setAuthMessage(''); setPublicScreen('signup') }} />
-    if (publicScreen === 'login') return <><div className="app-cursor-glow" aria-hidden="true" /><LoginScreen message={authMessage} onBack={() => setPublicScreen('welcome')} onSignup={() => { setAuthMessage(''); setPublicScreen('signup') }} onForgot={async (email) => { const result = await resetPasswordForEmail(email); setAuthMessage(result.error ? result.error.message : 'Revisa tu correo para restablecer la contraseña.') }} onLogin={async (email, password) => { const result = await signInWithPassword(email, password); if (result.error) setAuthMessage(result.error?.message?.includes('{}') ? 'Error de conexión. Inténtalo de nuevo.' : result.error.message); else setPublicScreen('projects') }} /></>
-    if (publicScreen === 'signup') return <><div className="app-cursor-glow" aria-hidden="true" /><SignupScreen message={authMessage} onBack={() => setPublicScreen('login')} onSignup={async (name, email, password) => { const result = await signUpWithPassword(email, password, name); if (result.error) { setAuthMessage(result.error?.message?.includes('{}') ? 'Error de conexión. Inténtalo de nuevo.' : result.error.message); return } if (result.data?.session) { setAuthMessage(''); setPublicScreen('projects') } else { setAuthMessage('Cuenta creada. Revisa tu correo para confirmar el acceso.'); setPublicScreen('login') } }} /></>
-    return <><div className="app-cursor-glow" aria-hidden="true" /><ProjectScreen projects={projects} message={authMessage} onBack={() => setPublicScreen('login')} onSelect={(projectId) => { setSelectedProjectId(projectId); setIsAuthenticated(true) }} onCreate={async (name) => { const user = supabase ? await supabase.auth.getUser() : { data: { user: null } }; if (!user.data.user) return 'Sesión no encontrada'; const result = await createProject(name, user.data.user.id); if (result.error || !result.data) return result.error?.message ?? 'No se pudo crear el proyecto'; const project = projectShape(result.data, projects.length); setProjects((current) => [...current, project]); setSelectedProjectId(project.id); return null }} onRename={async (project, name) => { const result = await updateProject(project.id, name); if (result.error) return result.error.message; setProjects((current) => current.map((item) => item.id === project.id ? { ...item, name, initials: name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() } : item)); return null }} onDelete={async (project) => { if (projects.length <= 1) return 'Debe existir al menos un proyecto'; const result = await deleteProject(project.id); if (result.error) return result.error.message; setProjects((current) => current.filter((item) => item.id !== project.id)); if (selectedProjectId === project.id) setSelectedProjectId(null); return null }} /></>
+    if (publicScreen === 'login') return <><LoginScreen message={authMessage} onBack={() => setPublicScreen('welcome')} onSignup={() => { setAuthMessage(''); setPublicScreen('signup') }} onForgot={async (email) => { const result = await resetPasswordForEmail(email); setAuthMessage(result.error ? result.error.message : 'Revisa tu correo para restablecer la contraseña.') }} onLogin={async (email, password) => { const result = await signInWithPassword(email, password); if (result.error) setAuthMessage(result.error?.message?.includes('{}') ? 'Error de conexión. Inténtalo de nuevo.' : result.error.message); else setPublicScreen('projects') }} /></>
+    if (publicScreen === 'signup') return <><SignupScreen message={authMessage} onBack={() => setPublicScreen('login')} onSignup={async (name, email, password) => { const result = await signUpWithPassword(email, password, name); if (result.error) { setAuthMessage(result.error?.message?.includes('{}') ? 'Error de conexión. Inténtalo de nuevo.' : result.error.message); return } if (result.data?.session) { setAuthMessage(''); setPublicScreen('projects') } else { setAuthMessage('Cuenta creada. Revisa tu correo para confirmar el acceso.'); setPublicScreen('login') } }} /></>
+    return <><ProjectScreen projects={projects} message={authMessage} onBack={() => setPublicScreen('login')} onSelect={(projectId) => { setSelectedProjectId(projectId); setIsAuthenticated(true) }} onCreate={async (name) => { const user = supabase ? await supabase.auth.getUser() : { data: { user: null } }; if (!user.data.user) return 'Sesión no encontrada'; const result = await createProject(name, user.data.user.id); if (result.error || !result.data) return result.error?.message ?? 'No se pudo crear el proyecto'; const project = projectShape(result.data, projects.length); setProjects((current) => [...current, project]); setSelectedProjectId(project.id); return null }} onRename={async (project, name) => { const result = await updateProject(project.id, name); if (result.error) return result.error.message; setProjects((current) => current.map((item) => item.id === project.id ? { ...item, name, initials: name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() } : item)); return null }} onDelete={async (project) => { if (projects.length <= 1) return 'Debe existir al menos un proyecto'; const result = await deleteProject(project.id); if (result.error) return result.error.message; setProjects((current) => current.filter((item) => item.id !== project.id)); if (selectedProjectId === project.id) setSelectedProjectId(null); return null }} /></>
   }
 
-  if (!selectedProjectId) return <><div className="app-cursor-glow" aria-hidden="true" /><ProjectScreen projects={projects} message={authMessage} onBack={() => { setIsAuthenticated(false); setPublicScreen('login') }} onSelect={setSelectedProjectId} onCreate={async (name) => { const user = supabase ? await supabase.auth.getUser() : { data: { user: null } }; if (!user.data.user) return 'Sesión no encontrada'; const result = await createProject(name, user.data.user.id); if (result.error || !result.data) return result.error?.message ?? 'No se pudo crear el proyecto'; const project = projectShape(result.data, projects.length); setProjects((current) => [...current, project]); setSelectedProjectId(project.id); return null }} onRename={async (project, name) => { const result = await updateProject(project.id, name); if (result.error) return result.error.message; setProjects((current) => current.map((item) => item.id === project.id ? { ...item, name, initials: name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() } : item)); return null }} onDelete={async (project) => { if (projects.length <= 1) return 'Debe existir al menos un proyecto'; const result = await deleteProject(project.id); if (result.error) return result.error.message; setProjects((current) => current.filter((item) => item.id !== project.id)); return null }} /></>
+  if (!selectedProjectId) return <><ProjectScreen projects={projects} message={authMessage} onBack={() => { setIsAuthenticated(false); setPublicScreen('login') }} onSelect={setSelectedProjectId} onCreate={async (name) => { const user = supabase ? await supabase.auth.getUser() : { data: { user: null } }; if (!user.data.user) return 'Sesión no encontrada'; const result = await createProject(name, user.data.user.id); if (result.error || !result.data) return result.error?.message ?? 'No se pudo crear el proyecto'; const project = projectShape(result.data, projects.length); setProjects((current) => [...current, project]); setSelectedProjectId(project.id); return null }} onRename={async (project, name) => { const result = await updateProject(project.id, name); if (result.error) return result.error.message; setProjects((current) => current.map((item) => item.id === project.id ? { ...item, name, initials: name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase() } : item)); return null }} onDelete={async (project) => { if (projects.length <= 1) return 'Debe existir al menos un proyecto'; const result = await deleteProject(project.id); if (result.error) return result.error.message; setProjects((current) => current.filter((item) => item.id !== project.id)); return null }} /></>
 
   const addTransaction = async (form: FormData): Promise<string | null> => {
     const mode = String(form.get('mode') ?? '')
@@ -374,19 +342,30 @@ function App() {
     if (mode !== 'expense' && !client) return 'Ingresa el nombre del cliente.'
 
     if (mode === 'specialIncome') {
-      const variantId = String(form.get('variantId') ?? '')
-      if (!variantId) return 'Selecciona una variante de camiseta.'
       if (!supabase) return 'El inventario especial requiere una conexión con Supabase.'
-      const { data, error } = await createShirtSaleTransaction(selectedProjectId, {
-        variant_id: variantId, client, quantity, transaction_date: date, amount, account,
+      let shirtItems: { variantId: string; quantity: number; amount: number }[] = []
+      try {
+        shirtItems = JSON.parse(String(form.get('specialShirtItems') ?? '[]'))
+      } catch { shirtItems = [] }
+      if (!shirtItems.length) return 'Agrega al menos una camiseta al ingreso.'
+      for (const item of shirtItems) {
+        if (!item.variantId || !item.quantity || item.quantity < 1) return 'Cada camiseta debe tener variante y cantidad válida.'
+        if (!item.amount || item.amount <= 0) return 'Cada camiseta debe tener un monto válido.'
+      }
+      const { data, error } = await createCompoundShirtSaleTransaction(selectedProjectId, {
+        client, transaction_date: date, account,
+        items: shirtItems.map((item) => ({ variantId: item.variantId, quantity: item.quantity, amount: item.amount })),
       })
       if (error || !data) {
         if (error && (('code' in error && error.code === 'PGRST202') || error.message.includes('Could not find the function'))) {
-          return 'Para activar el ingreso especial, aplica en Supabase la migración 20261221_shirt_sale_transactions.sql.'
+          return 'Para activar el ingreso especial, aplica en Supabase la migración 20261221_shirt_sale_transactions.sql y la de ingresos compuestos de camisetas.'
         }
         return error?.message ?? 'No se pudo confirmar la venta especial.'
       }
-      setTransactions((current) => [financialTransactionShape(data), ...current])
+      const sales = (data as { sales: FinancialTransactionRow[] }).sales ?? []
+      for (const sale of sales) {
+        setTransactions((current) => [financialTransactionShape(sale), ...current])
+      }
     } else if (mode === 'income') {
       const compoundRaw = String(form.get('compoundItems') ?? '[]')
       let compoundItems: { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[] = []
@@ -655,7 +634,7 @@ function App() {
     window.alert('Migración completada sin afectar los datos originales locales.')
   }
 
-  return <div className="app-shell"><div className="app-cursor-glow" aria-hidden="true" />
+  return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><span className="brand-mark">b</span><span>business<span className="brand-accent">flow</span></span></div>
       <div className="workspace-menu-wrap">
@@ -712,35 +691,10 @@ function useLandingEffects<T extends HTMLElement>() {
       targets.forEach((el) => el.classList.add('is-visible'))
     }
 
-    // Resplandor que sigue al cursor, con interpolación suave por rAF
-    let raf = 0
-    let targetX = window.innerWidth / 2
-    let targetY = window.innerHeight / 2
-    let currentX = targetX
-    let currentY = targetY
-    const tick = () => {
-      currentX += (targetX - currentX) * 0.22
-      currentY += (targetY - currentY) * 0.22
-      root.style.setProperty('--cursor-x', `${currentX}px`)
-      root.style.setProperty('--cursor-y', `${currentY}px`)
-      if (Math.abs(targetX - currentX) > 0.5 || Math.abs(targetY - currentY) > 0.5) {
-        raf = requestAnimationFrame(tick)
-      } else {
-        raf = 0
-      }
-    }
-    const onPointerMove = (event: PointerEvent) => {
-      targetX = event.clientX
-      targetY = event.clientY
-      if (!raf) raf = requestAnimationFrame(tick)
-    }
-    const finePointer = window.matchMedia('(hover: hover)').matches
-    if (finePointer) window.addEventListener('pointermove', onPointerMove, { passive: true })
+    // Resplandor que sigue al cursor: eliminado.
 
     return () => {
       observer?.disconnect()
-      window.removeEventListener('pointermove', onPointerMove)
-      if (raf) cancelAnimationFrame(raf)
     }
   }, [])
 
@@ -751,7 +705,6 @@ function WelcomeScreen({ onStart, onSignup }: { onStart: () => void; onSignup: (
   const mainRef = useLandingEffects<HTMLElement>()
   return (
     <main ref={mainRef} className="public-screen welcome-screen">
-      <div className="cursor-glow" aria-hidden="true" />
       <header className="public-nav">
         <div className="brand public-brand"><span className="brand-mark">b</span><span>business<span className="brand-accent">flow</span></span></div>
         <div className="public-nav-actions">
