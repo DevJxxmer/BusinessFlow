@@ -10,13 +10,13 @@ import { CamisetasPage } from './components/SpecialInventory/CamisetasPage'
 import { TransactionModal } from './components/TransactionModal'
 import {
   createAgendaEvent, createCompoundShirtSaleTransaction, createFinancialTransaction, createInventoryMovement,
-  archiveCatalogProduct, createCompoundSaleTransaction, createProject, createSaleTransaction, deleteFinancialTransaction,
+  archiveCatalogProduct, createCompoundSaleTransaction, createProject, deleteFinancialTransaction,
   deleteSaleTransaction, deleteProject, getAgendaEvents,
   getFinancialTransactions, getInventoryMovements, getProducts, getProjects,
   getUserSettings, migrateLocalData, resetPasswordForEmail, saveCatalogProduct, saveUserSettings,
   signInWithPassword, signOut,
   signUpWithPassword, supabase, updateProject,
-  type CatalogProductRow, type FinancialTransactionRow, type InventoryMovementRow,
+  type CatalogProductRow, type InvoiceLine, type FinancialTransactionRow, type InventoryMovementRow,
 } from './lib/supabase'
 
 type View = 'Resumen' | 'Finanzas' | 'Inventario' | 'Agenda' | 'Configuración'
@@ -25,7 +25,7 @@ type TransactionType = 'income' | 'expense'
 type ProductVariant = { id: string; color: string; price: number; sku: string }
 type Product = { id: string; name: string; sku: string; price: number; hasVariants?: boolean; variantType?: 'color' | null; variants?: ProductVariant[] }
 type ProductDraft = Omit<Product, 'id'>
-type Movement = { id: string | number; productId: string; quantity: number; date: string; variantId?: string | null; productLabel?: string }
+type Movement = { id: string | number; productId: string; quantity: number; date: string; variantId?: string | null; productLabel?: string; transactionId?: string | number }
 
 function catalogProducts(rows: CatalogProductRow[]): Product[] {
   const children = new Map<string, ProductVariant[]>()
@@ -64,10 +64,18 @@ function inventoryMovementShape(row: InventoryMovementRow): Movement {
   const productLabel = row.product?.variant_color ? `${row.product.name} (${row.product.variant_color})` : row.product?.name
   return { id: row.id, productId: row.product_id, quantity: row.quantity, date: row.movement_date, productLabel }
 }
-type Transaction = { id: string | number; title: string; client: string; productId?: string | null; shirtVariantId?: string | null; quantity: number; category: string; date: string; amount: number; type: TransactionType; account: string; saleType?: 'individual' | 'compound'; items?: { productId: string; name: string; sku: string; quantity: number; price: number }[]; compoundItems?: { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[] }
+type Transaction = { id: string | number; title: string; client: string; productId?: string | null; shirtVariantId?: string | null; quantity: number; category: string; date: string; amount: number; type: TransactionType; account: string; saleType?: 'individual' | 'compound'; items?: InvoiceLine[]; compoundItems?: InvoiceLine[] }
 
 function financialTransactionShape(row: FinancialTransactionRow): Transaction {
-  return { id: row.id, title: row.title, client: row.client, productId: row.product_id, shirtVariantId: row.shirt_variant_id, quantity: row.quantity, category: row.category, date: row.transaction_date, amount: Number(row.amount), type: row.transaction_type, account: row.account }
+  const invoice = row.sale_items?.map((item) => ({
+    productId: item.product_id ?? item.id, variantColor: item.variant_color,
+    name: item.product?.name ?? 'Producto no disponible', sku: item.product?.code ?? '—',
+    quantity: item.quantity, price: Number(item.unit_price),
+  })) ?? []
+  const saleType = invoice.length ? (invoice.length >= 2 ? 'compound' : 'individual') : undefined
+  const [first] = invoice
+  const title = saleType === 'compound' ? 'Venta compuesta' : first ? `${first.name}${first.variantColor ? ` · ${first.variantColor}` : ''} × ${first.quantity}` : row.title
+  return { id: row.id, title, client: row.client, productId: row.product_id, shirtVariantId: row.shirt_variant_id, quantity: row.quantity, category: row.category, date: row.transaction_date, amount: Number(row.amount), type: row.transaction_type, account: row.account, saleType, compoundItems: invoice.length ? invoice : undefined }
 }
 type AgendaEvent = { id: string | number; title: string; client: string; date: string; time: string; duration: string; type: 'reunion' | 'tarea' | 'recordatorio'; location: string; status: 'confirmada' | 'pendiente' }
 type Project = { id: string; name: string; detail: string; initials: string; color: 'green' | 'coral' }
@@ -337,8 +345,8 @@ function App() {
     const date = String(form.get('date') ?? '')
     const account = String(form.get('account') || 'Efectivo')
     const amount = Number(form.get('amount'))
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 2147483647 || !date) return 'Indica una cantidad entera válida y una fecha.'
-    if (mode !== 'income' && (!Number.isFinite(amount) || amount <= 0)) return 'Ingresa un monto válido.'
+    if (!date) return 'Indica una fecha válida.'
+    if ((mode === 'expense' || mode === 'simpleIncome') && (!Number.isFinite(amount) || amount <= 0)) return 'Ingresa un monto válido.'
     if (mode !== 'expense' && !client) return 'Ingresa el nombre del cliente.'
 
     if (mode === 'specialIncome') {
@@ -366,143 +374,62 @@ function App() {
       for (const sale of sales) {
         setTransactions((current) => [financialTransactionShape(sale), ...current])
       }
-    } else if (mode === 'income') {
-      const compoundRaw = String(form.get('compoundItems') ?? '[]')
-      let compoundItems: { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[] = []
-      try { compoundItems = JSON.parse(compoundRaw) } catch { compoundItems = [] }
+    } else if (mode === 'income' || mode === 'simpleIncome') {
+      let submitted: unknown
+      try { submitted = JSON.parse(String(form.get('compoundItems') ?? '[]')) } catch { return 'La factura no tiene un formato válido.' }
+      if (!Array.isArray(submitted) || !submitted.length) return 'Agrega al menos un producto a la factura antes de guardar.'
+
+      const catalog = new Map<string, Omit<InvoiceLine, 'quantity'>>()
+      for (const product of products) {
+        if (product.variants?.length) {
+          for (const variant of product.variants) {
+            catalog.set(variant.id, { productId: variant.id, variantColor: variant.color, name: product.name, sku: variant.sku, price: variant.price })
+          }
+        } else if (!product.hasVariants) {
+          catalog.set(product.id, { productId: product.id, name: product.name, sku: product.sku, price: product.price })
+        }
+      }
+      const stock = new Map<string, number>()
+      for (const [movements, sign] of [[entries, 1], [exits, -1]] as const) {
+        for (const movement of movements) {
+          const id = movement.variantId ?? movement.productId
+          stock.set(id, (stock.get(id) ?? 0) + sign * movement.quantity)
+        }
+      }
+      const invoice: InvoiceLine[] = []
+      const seen = new Set<string>()
+      for (const line of submitted) {
+        const item = catalog.get(line?.productId)
+        if (!item) return 'Selecciona una variante o un producto sin variantes para la factura.'
+        if (seen.has(item.productId)) return 'Cada producto o variante debe aparecer una sola vez en la factura.'
+        if (!Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 2147483647) return 'Indica una cantidad entera válida para cada producto.'
+        const available = stock.get(item.productId) ?? 0
+        if (line.quantity > available) return `Stock insuficiente para ${item.name}${item.variantColor ? ` · ${item.variantColor}` : ''}. Disponible: ${available} unidades.`
+        seen.add(item.productId)
+        invoice.push({ ...item, quantity: line.quantity })
+      }
       const category = String(form.get('category') || 'Ventas')
-
-      const stockCheck = (productId: string, variantId: string | null | undefined, _qty: number) => {
-        const checkId = variantId ?? productId
-        const unitsForProduct = (movements: Movement[]) => movements.reduce((sum, item) => sum + (item.productId === checkId ? item.quantity : 0), 0)
-        return unitsForProduct(entries) - unitsForProduct(exits)
+      const subtotal = (item: InvoiceLine) => Number((item.quantity * item.price).toFixed(2))
+      const total = mode === 'simpleIncome' ? amount : Number(invoice.reduce((sum, item) => sum + subtotal(item), 0).toFixed(2))
+      if (!Number.isFinite(total) || total <= 0) return 'Ingresa un monto válido.'
+      const [first] = invoice
+      const isCompound = invoice.length >= 2
+      const units = invoice.reduce((sum, item) => sum + item.quantity, 0)
+      const saleTitle = isCompound ? 'Venta compuesta' : `${first.name}${first.variantColor ? ` · ${first.variantColor}` : ''} × ${first.quantity}`
+      const result = supabase ? await createCompoundSaleTransaction(selectedProjectId, {
+        client, category, transaction_date: date, amount: total, account,
+        items: invoice.map((item) => ({ productId: item.productId, variantColor: item.variantColor, quantity: item.quantity, unitPrice: item.price, subtotal: subtotal(item) })),
+      }) : null
+      if (result && (result.error || !result.data)) return result.error ? friendlyDbError(result.error.message) : 'No se pudo confirmar el ingreso.'
+      const id = result?.data?.id ?? `tx-${crypto.randomUUID()}`
+      const tx: Transaction = {
+        id, title: saleTitle, client, productId: isCompound ? null : first.productId,
+        quantity: units, category, date, amount: Number(result?.data?.amount ?? total),
+        type: 'income', account, saleType: isCompound ? 'compound' : 'individual', compoundItems: invoice,
       }
-
-      if (compoundItems.length > 0) {
-        // Venta con uno o más productos (compuesta si son 2+, individual si es 1).
-        for (const item of compoundItems) {
-          const product = products.find((p) => p.id === item.productId)
-          if (!product) return 'Selecciona productos válidos para la venta.'
-          if (item.quantity > stockCheck(item.productId, item.variantId, item.quantity)) {
-            return `Stock insuficiente para ${product.name}. Disponible: ${stockCheck(item.productId, item.variantId, item.quantity)} unidades.`
-          }
-        }
-        const total = compoundItems.reduce((sum, item) => sum + item.quantity * item.price, 0)
-        if (!Number.isFinite(total) || total <= 0) return 'Ingresa un monto válido.'
-        const isCompound = compoundItems.length >= 2
-        const title = isCompound ? 'Venta compuesta' : `${compoundItems[0].name} × ${compoundItems[0].quantity}`
-        if (supabase) {
-          const { data, error } = await createCompoundSaleTransaction(selectedProjectId, {
-            client, category, transaction_date: date, amount: total, account,
-            items: compoundItems.map((item) => ({ productId: item.productId, variantId: item.variantId ?? null, variantColor: item.variantColor ?? null, quantity: item.quantity, unitPrice: item.price, subtotal: item.quantity * item.price })),
-          })
-          if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
-          const tx: Transaction = {
-            id: data.id, title, client, productId: null, quantity: data.quantity,
-            category, date, amount: Number(data.amount), type: 'income', account,
-            saleType: isCompound ? 'compound' : 'individual',
-            compoundItems: compoundItems.map((item) => ({ ...item, price: Number(item.price.toFixed(2)) })),
-          }
-          setTransactions((current) => [tx, ...current])
-          for (const item of compoundItems) {
-            setExits((current) => [...current, { id: `exit-${Date.now()}-${item.productId}-${item.variantId ?? ''}`, productId: item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
-          }
-        } else {
-          const id = `tx-${Date.now()}`
-          const tx: Transaction = { id, title, client, productId: null, quantity: compoundItems.reduce((s, i) => s + i.quantity, 0), category, date, amount: total, type: 'income', account, saleType: isCompound ? 'compound' : 'individual', compoundItems }
-          setTransactions((current) => [tx, ...current])
-          for (const item of compoundItems) {
-            setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
-          }
-        }
-      } else {
-        // Venta individual: comportamiento actual (sin ítems en el modal).
-        const product = products.find((item) => item.id === form.get('productId'))
-        if (!product) return 'Selecciona un producto válido.'
-        const available = stockCheck(product.id, null, quantity)
-        if (quantity > available) return `Stock insuficiente. Disponible: ${available} unidades.`
-        const saleAmount = quantity * product.price
-        const saleTitle = `${product.name} × ${quantity}`
-        if (supabase) {
-          const { data, error } = await createSaleTransaction(selectedProjectId, { title: saleTitle, client, product_id: product.id, quantity, category, transaction_date: date, amount: saleAmount, account })
-          if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
-          const sale = data as { transaction: Omit<Transaction, 'type'>; movement: Movement }
-          setTransactions((current) => [{ ...sale.transaction, type: 'income', amount: Number(sale.transaction.amount), saleType: 'individual' }, ...current])
-          setExits((current) => [...current, sale.movement])
-        } else {
-          setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity, date }])
-          setTransactions((current) => [{ id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id, quantity, category, date, amount: saleAmount, type: 'income', account, saleType: 'individual' }, ...current])
-        }
-      }
-    } else if (mode === 'simpleIncome') {
-      const compoundRaw = String(form.get('compoundItems') ?? '[]')
-      let compoundItems: { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[] = []
-      try { compoundItems = JSON.parse(compoundRaw) } catch { compoundItems = [] }
-      const category = String(form.get('category') || 'Ventas')
-      const saleAmount = amount
-      if (!Number.isFinite(saleAmount) || saleAmount <= 0) return 'Ingresa un monto final válido.'
-
-      const stockCheck = (productId: string, variantId?: string | null) => {
-        const checkId = variantId ?? productId
-        const unitsForProduct = (movements: Movement[]) => movements.reduce((sum, item) => sum + (item.productId === checkId ? item.quantity : 0), 0)
-        return unitsForProduct(entries) - unitsForProduct(exits)
-      }
-
-      // Si no hay compoundItems, usar el camino tradicional (un producto desde productId/quantity del form)
-      if (compoundItems.length === 0) {
-        const product = products.find((item) => item.id === form.get('productId'))
-        if (!product) return 'Selecciona un producto válido.'
-        const available = stockCheck(product.id, null)
-        if (quantity > available) return `Stock insuficiente. Disponible: ${available} unidades.`
-        const saleTitle = `${product.name} × ${quantity}`
-        if (supabase) {
-          const { data, error } = await createSaleTransaction(selectedProjectId, { title: saleTitle, client, product_id: product.id, quantity, category, transaction_date: date, amount: saleAmount, account })
-          if (error || !data) return error ? friendlyDbError(error.message) : 'No se pudo confirmar el ingreso.'
-          const sale = data as { transaction: Omit<Transaction, 'type'>; movement: Movement }
-          setTransactions((current) => [{ ...sale.transaction, type: 'income', amount: Number(sale.transaction.amount), saleType: 'individual' }, ...current])
-          setExits((current) => [...current, sale.movement])
-        } else {
-          setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity, date }])
-          setTransactions((current) => [{ id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id, quantity, category, date, amount: saleAmount, type: 'income', account, saleType: 'individual' }, ...current])
-        }
-        return null
-      }
-
-      // Validar stock para cada producto en compoundItems
-      for (const item of compoundItems) {
-        const product = products.find((p) => p.id === item.productId)
-        if (!product) return 'Selecciona productos válidos para el ingreso simple.'
-        if (item.quantity > stockCheck(item.productId, item.variantId ?? null)) {
-          return `Stock insuficiente para ${product.name}. Disponible: ${stockCheck(item.productId, item.variantId ?? null)} unidades.`
-        }
-      }
-
-      if (compoundItems.length >= 2) {
-        // Venta compuesta simple: una sola operación con monto manual y múltiples productos.
-        const id = `tx-${Date.now()}`
-        const tx: Transaction = {
-          id, title: 'Venta compuesta', client, productId: null,
-          quantity: compoundItems.reduce((s, i) => s + i.quantity, 0), category, date, amount: saleAmount,
-          type: 'income', account, saleType: 'compound',
-          compoundItems: compoundItems.map((item) => ({ ...item, price: Number(item.price.toFixed(2)) })),
-        }
-        setTransactions((current) => [tx, ...current])
-        for (const item of compoundItems) {
-          setExits((current) => [...current, { id: `exit-${id}-${item.productId}-${item.variantId ?? ''}`, productId: item.productId, variantId: item.variantId ?? null, quantity: item.quantity, date }])
-        }
-      } else {
-        // Ingreso simple individual: un producto desde compoundItems, monto manual.
-        const item = compoundItems[0]
-        const product = products.find((p) => p.id === item.productId)
-        if (!product) return 'Selecciona un producto válido.'
-        const saleTitle = `${product.name} × ${item.quantity}`
-        setExits((current) => [...current, { id: `exit-${Date.now()}`, productId: product.id, quantity: item.quantity, date }])
-        setTransactions((current) => [{
-          id: `tx-${Date.now()}`, title: saleTitle, client, productId: product.id,
-          quantity: item.quantity, category, date, amount: saleAmount, type: 'income', account,
-          saleType: 'individual', items: [{ productId: product.id, name: product.name, sku: product.sku, quantity: item.quantity, price: item.price }],
-        }, ...current])
-      }
+      const movements = result?.data?.movements ?? invoice.map((item) => ({ id: `exit-${id}-${item.productId}`, productId: item.productId, quantity: item.quantity, date }))
+      setTransactions((current) => [tx, ...current])
+      setExits((current) => [...current, ...movements.map((movement) => ({ ...movement, transactionId: id }))])
     } else if (mode === 'expense') {
       if (!title) return 'Ingresa una descripción del gasto.'
       const category = String(form.get('category') || 'Gastos')
@@ -539,7 +466,13 @@ function App() {
       if (result.error) { window.alert(friendlyDbError(result.error.message)); return }
     }
     setTransactions((current) => current.filter((item) => item.id !== transaction.id))
-    if (transaction.type === 'income' && !supabase) await refreshData()
+    if (transaction.type === 'income') {
+      setExits((current) => current.filter((movement) => movement.transactionId !== transaction.id))
+      if (supabase) {
+        const movements = await getInventoryMovements(selectedProjectId)
+        if (!movements.error) setExits((movements.data ?? []).filter((item) => item.movement_type === 'exit').map(inventoryMovementShape))
+      }
+    }
   }
 
   const readDraft = (event: FormEvent<HTMLFormElement>): ProductDraft => {
@@ -887,11 +820,11 @@ function FinancePage({ transactions, products, totals, settings, onNew, onDelete
   const isExpanded = (id: string | number) => expandedCompound.has(String(id))
   const visible = transactions.filter((item) => (filter === 'all' || item.type === filter) && (category === 'Todas las categorías' || item.category === category) && `${item.title} ${item.client} ${item.category}`.toLowerCase().includes(search.toLowerCase()))
   return <><section className="welcome-row finance-heading"><div><p className="eyebrow">CONTROL FINANCIERO</p><h1>Finanzas</h1><p className="subheading">Administra ingresos y gastos reales.</p></div><button className="primary-button" onClick={onNew}><Plus size={18} /> Nueva operación</button></section><section className="finance-summary"><div><span>Ingresos</span><strong className="summary-income">{formatMoney(totals.income, settings)}</strong></div><div><span>Gastos</span><strong className="summary-expense">{formatMoney(totals.expense, settings)}</strong></div><div><span>Balance neto</span><strong>{formatMoney(totals.income - totals.expense, settings)}</strong></div></section><section className="panel finance-table-panel"><div className="panel-heading"><div><h2>Movimientos</h2><p>{visible.length} operaciones encontradas</p></div></div><div className="finance-toolbar"><label className="search-field"><Search size={16} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar..." /></label><div className="filter-tabs"><button className={filter === 'all' ? 'selected' : ''} onClick={() => setFilter('all')}>Todos</button><button className={filter === 'income' ? 'selected' : ''} onClick={() => setFilter('income')}>Ingresos</button><button className={filter === 'expense' ? 'selected' : ''} onClick={() => setFilter('expense')}>Gastos</button></div><select value={category} onChange={(event) => setCategory(event.target.value)}><option>Todas las categorías</option><option>Ventas</option><option>Compras</option><option>Servicios</option><option>Marketing</option><option>Gastos</option></select></div><div className="finance-table-wrap"><table className="finance-table"><thead><tr><th>Operación</th><th>Cliente / Proveedor</th><th>Producto y cantidad</th><th>Categoría</th><th>Cuenta</th><th>Fecha</th><th>Tipo</th><th className="align-right">Monto</th><th /></tr></thead><tbody>{visible.map((item) => {
-    const isCompound = item.saleType === 'compound' || (item.compoundItems && item.compoundItems.length > 0)
-    const items = (item.compoundItems ?? item.items ?? []) as { productId: string; variantId?: string | null; variantColor?: string | null; name: string; sku: string; quantity: number; price: number }[]
-    const product = item.productId ? products.find((entry) => entry.id === item.productId) : undefined
+    const items = item.compoundItems ?? item.items ?? []
+    const isCompound = items.length >= 2
+    const product = items[0] ?? (item.productId ? products.find((entry) => entry.id === item.productId) : undefined)
     const isManualIncome = item.type === 'income' && !!product && Math.abs(item.amount - item.quantity * product.price) > 0.005
-    return <><tr key={item.id}><td data-label="Operación">{isCompound ? <span className="operation-compound">Venta compuesta</span> : <strong>{item.title}</strong>}</td><td data-label="Cliente / Proveedor">{item.client}</td><td data-label="Producto">{isCompound ? <button type="button" className="info-button" onClick={(event) => { event.stopPropagation(); toggleCompound(item.id) }} aria-label="Ver detalles de la venta compuesta" aria-expanded={isExpanded(item.id)} title="Ver detalles de la venta compuesta"><CircleDollarSign size={14} /><span className="visually-hidden">Detalle de venta compuesta</span></button> : product ? <><strong>{product.name}</strong><div className="table-secondary">{item.quantity} × {formatMoney(product.price, settings)}{isManualIncome ? ' · monto manual' : ''}</div></> : item.shirtVariantId ? <span className="table-secondary">{item.quantity} ud. de camisetas</span> : item.type === 'income' ? <span className="table-secondary">Sin producto asociado</span> : <span className="table-secondary">No aplica</span>}</td><td data-label="Categoría"><span className="category-pill">{item.category}</span></td><td data-label="Cuenta"><span className="account-pill">{item.account}</span></td><td data-label="Fecha">{formatDate(item.date)}</td><td data-label="Tipo"><span className={`type-pill ${item.type}`}>{isCompound ? 'Ingreso' : item.shirtVariantId ? 'Ingreso especial' : item.type === 'income' ? 'Ingreso' : 'Gasto'}</span></td><td data-label="Monto" className={`align-right table-amount ${item.type}`}><strong>{item.type === 'income' ? '+' : '-'} {formatMoney(item.amount, settings)}</strong></td><td><button className="delete-product-button" aria-label="Eliminar operación" onClick={() => void onDelete(item)}><Trash2 size={14} /></button></td></tr>{isCompound && isExpanded(item.id) && <tr key={`${item.id}-detail`}><td colSpan={9}><div className="compound-detail"><table className="compound-table"><thead><tr><th>Producto</th><th>SKU</th><th className="align-right">Cant.</th><th className="align-right">Precio unit.</th><th className="align-right">Subtotal</th></tr></thead><tbody>{items.map((saleItem) => <tr key={saleItem.productId + '-' + (saleItem.variantId ?? '') + '-' + saleItem.quantity}><td>{saleItem.name}{saleItem.variantColor ? ` · ${saleItem.variantColor}` : ''}</td><td>{saleItem.sku}</td><td className="align-right">{saleItem.quantity}</td><td className="align-right">{formatMoney(saleItem.price, settings)}</td><td className="align-right">{formatMoney(saleItem.quantity * saleItem.price, settings)}</td></tr>)}<tr className="compound-total"><td colSpan={4} className="align-right">Total</td><td className="align-right"><strong>{formatMoney(items.reduce((sum, i) => sum + i.quantity * i.price, 0), settings)}</strong></td></tr></tbody></table></div></td></tr>}</>} )}</tbody></table>{visible.length === 0 && <div className="no-results"><ReceiptText size={23} /><strong>No hay movimientos</strong><span>Registra una operación para comenzar.</span></div>}</div></section></>
+    return <Fragment key={item.id}><tr><td data-label="Operación">{isCompound ? <span className="operation-compound">Venta compuesta</span> : <strong>{item.title}</strong>}</td><td data-label="Cliente / Proveedor">{item.client}</td><td data-label="Producto">{isCompound ? <button type="button" className="info-button" onClick={(event) => { event.stopPropagation(); toggleCompound(item.id) }} aria-label="Ver detalles de la venta compuesta" aria-expanded={isExpanded(item.id)} title="Ver detalles de la venta compuesta"><CircleDollarSign size={14} /><span className="visually-hidden">Detalle de venta compuesta</span></button> : product ? <><strong>{product.name}</strong><div className="table-secondary">{item.quantity} × {formatMoney(product.price, settings)}{isManualIncome ? ' · monto manual' : ''}</div></> : item.shirtVariantId ? <span className="table-secondary">{item.quantity} ud. de camisetas</span> : item.type === 'income' ? <span className="table-secondary">Sin producto asociado</span> : <span className="table-secondary">No aplica</span>}</td><td data-label="Categoría"><span className="category-pill">{item.category}</span></td><td data-label="Cuenta"><span className="account-pill">{item.account}</span></td><td data-label="Fecha">{formatDate(item.date)}</td><td data-label="Tipo"><span className={`type-pill ${item.type}`}>{isCompound ? 'Ingreso' : item.shirtVariantId ? 'Ingreso especial' : item.type === 'income' ? 'Ingreso' : 'Gasto'}</span></td><td data-label="Monto" className={`align-right table-amount ${item.type}`}><strong>{item.type === 'income' ? '+' : '-'} {formatMoney(item.amount, settings)}</strong></td><td><button className="delete-product-button" aria-label="Eliminar operación" onClick={() => void onDelete(item)}><Trash2 size={14} /></button></td></tr>{isCompound && isExpanded(item.id) && <tr key={`${item.id}-detail`}><td colSpan={9}><div className="compound-detail"><table className="compound-table"><thead><tr><th>Producto</th><th>SKU</th><th className="align-right">Cant.</th><th className="align-right">Precio unit.</th><th className="align-right">Subtotal</th></tr></thead><tbody>{items.map((saleItem) => <tr key={saleItem.productId}><td>{saleItem.name}{saleItem.variantColor ? ` · ${saleItem.variantColor}` : ''}</td><td>{saleItem.sku}</td><td className="align-right">{saleItem.quantity}</td><td className="align-right">{formatMoney(saleItem.price, settings)}</td><td className="align-right">{formatMoney(saleItem.quantity * saleItem.price, settings)}</td></tr>)}<tr className="compound-total-row"><td colSpan={4} className="align-right">Subtotal de productos</td><td className="align-right"><strong>{formatMoney(items.reduce((sum, i) => sum + i.quantity * i.price, 0), settings)}</strong></td></tr></tbody></table></div></td></tr>}</Fragment>} )}</tbody></table>{visible.length === 0 && <div className="no-results"><ReceiptText size={23} /><strong>No hay movimientos</strong><span>Registra una operación para comenzar.</span></div>}</div></section></>
 }
 
 function InventoryPage({ projectId, products, entries, exits, setEntries, setExits, settings, onAddProduct, onEditProduct, onDeleteProduct }: { projectId: string | null; products: Product[]; entries: Movement[]; exits: Movement[]; setEntries: (value: Movement[]) => void; setExits: (value: Movement[]) => void; settings: Settings; onAddProduct: () => void; onEditProduct: (product: Product) => void; onDeleteProduct: (product: Product) => Promise<void> }) {
@@ -906,10 +839,10 @@ function InventoryPage({ projectId, products, entries, exits, setEntries, setExi
       const result = await createInventoryMovement(projectId, { product_id: productId, movement_type: movementModal, quantity, movement_date: date })
       if (result.error || !result.data) { window.alert(result.error?.message ?? 'No se pudo registrar el movimiento.'); return }
       const movement = { id: result.data.id, productId: result.data.product_id, quantity: result.data.quantity, date: result.data.movement_date }
-      movementModal === 'entry' ? setEntries([...entries, movement]) : setExits([...exits, movement])
+      void (movementModal === 'entry' ? setEntries([...entries, movement]) : setExits([...exits, movement]))
     } else {
       const movement = { id: `${movementModal}-${Date.now()}`, productId, quantity, date }
-      movementModal === 'entry' ? setEntries([...entries, movement]) : setExits([...exits, movement])
+      void (movementModal === 'entry' ? setEntries([...entries, movement]) : setExits([...exits, movement]))
     }
     setMovementModal(null)
   }

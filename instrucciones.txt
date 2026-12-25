@@ -1,0 +1,612 @@
+DOCUMENTO MAESTRO DE CONTEXTO, FUNCIONALIDADES Y REFACTORIZACIÓN DEL SISTEMA
+
+1. Contexto y situación actual
+
+El sistema ha pasado por numerosas actualizaciones, modificaciones, incorporaciones de funcionalidades y correcciones de errores. Como consecuencia, es posible que actualmente existan instrucciones obsoletas, funciones duplicadas, inconsistencias, dependencias incompatibles y problemas de comunicación entre el código de la página web y la base de datos SQL.
+
+Actualmente existe un problema importante relacionado con el registro de movimientos, especialmente las entradas de productos que contienen variantes. Se han realizado varios intentos de solucionar estos problemas, pero no se ha conseguido una solución definitiva.
+
+La intención es dejar de acumular correcciones temporales y realizar una revisión integral del sistema para solucionar los problemas desde su origen.
+
+No se busca únicamente solucionar el error mencionado, sino identificar y corregir otros problemas funcionales que puedan existir actualmente o que puedan aparecer debido a inconsistencias en la estructura del sistema.
+
+2. Objetivo principal
+
+Realizar un análisis, depuración, reorganización y refactorización integral de la lógica funcional del proyecto.
+
+Revisar tanto el código de la página web como las instrucciones SQL, procurando que todos los componentes compartan una estructura coherente, organizada, compatible y correctamente relacionada.
+
+Reescribir, sustituir, unificar o eliminar las instrucciones obsoletas que realmente lo requieran, conservando aquellas que funcionan correctamente y cumplen su propósito.
+
+El objetivo es conseguir un sistema estable, confiable, organizado, mantenible y preparado para futuras actualizaciones, evitando que la incorporación de nuevas funcionalidades perjudique las existentes.
+
+No realizar cambios innecesarios únicamente por reescribir el código. Cada modificación debe tener una finalidad funcional o estructural justificada.
+
+3. Análisis y comprensión integral del proyecto
+
+Este documento contiene instrucciones, recomendaciones y recordatorios sobre las funcionalidades principales del sistema.
+
+Sin embargo, no debe considerarse una descripción completa ni absolutamente exacta de toda su arquitectura y funcionamiento.
+
+Es posible que algunas explicaciones no representen al 100 % la lógica técnica existente, que existan funcionalidades adicionales no mencionadas o que determinados procesos tengan particularidades que solamente puedan comprenderse analizando el proyecto.
+
+Por esta razón, es indispensable complementar estas instrucciones con tu propio análisis, conocimiento y criterio técnico.
+
+Estudia completamente:
+
+- La estructura del proyecto.
+- La arquitectura del sistema.
+- El código fuente.
+- Las instrucciones SQL.
+- La estructura real de la base de datos.
+- Las tablas, columnas y relaciones.
+- Las funciones y sus dependencias.
+- Los componentes y servicios.
+- Los procesos de registro y actualización.
+- Las validaciones existentes.
+- Los identificadores y códigos.
+- La comunicación entre las diferentes secciones.
+- Las funcionalidades existentes, aunque no estén mencionadas en este documento.
+
+No asumir que una funcionalidad debe eliminarse simplemente porque no aparece descrita aquí.
+
+Si encuentras diferencias entre estas instrucciones y el funcionamiento existente, analiza su propósito antes de modificarlo. Si existe una contradicción importante que pueda cambiar la lógica del negocio, comunícala antes de tomar una decisión irreversible.
+
+Utiliza este documento como guía funcional y complementa su contenido con los resultados de tu investigación del proyecto.
+
+4. Registro y gestión de productos
+
+Conservar y garantizar el funcionamiento de todas las funcionalidades relacionadas con los productos:
+
+- Registro de nuevos productos.
+- Edición de productos.
+- Administración de productos existentes.
+- Identificación mediante códigos.
+- Gestión de precios y datos correspondientes.
+- Consulta de stock y existencias.
+- Registro y gestión de variantes.
+- Relación entre productos, movimientos y operaciones.
+
+Los productos deben estar correctamente identificados en todas las secciones del sistema.
+
+Evitar que diferentes funciones utilicen criterios incompatibles para identificar un mismo producto.
+
+5. Productos padre y variantes
+
+Cuando un producto no contiene variantes, funciona como un producto individual y puede participar directamente en las operaciones correspondientes.
+
+Cuando un producto contiene variantes, pasa a funcionar como producto padre.
+
+El producto padre debe funcionar como título, agrupador o referencia principal de sus variantes, no como un producto individual disponible para realizar ventas o movimientos de inventario.
+
+Cada variante debe funcionar como una unidad de inventario independiente, con su propia identificación, código, stock y demás datos correspondientes.
+
+Ejemplo:
+
+- Código del producto padre: M1.
+- Código de la primera variante: M1.1.
+- Código de la segunda variante: M1.2.
+- Código de la tercera variante: M1.3.
+
+La relación entre el producto padre y sus variantes debe mantenerse correctamente en el código y en la base de datos.
+
+Las entradas, salidas, ventas, ajustes y demás movimientos deben afectar directamente a la variante seleccionada, no al producto padre.
+
+Si se muestran existencias totales en el producto padre, estas deben representar las existencias agrupadas de sus variantes, sin generar un inventario independiente o duplicado.
+
+Garantizar que:
+
+- Cada variante tenga una identificación única.
+- Las variantes estén relacionadas correctamente con su producto padre.
+- Los movimientos reconozcan la variante seleccionada.
+- Las consultas SQL utilicen los identificadores correspondientes.
+- Las existencias no se dupliquen.
+- Los productos padre no se confundan con productos individuales.
+- La creación, edición y gestión de variantes no genere inconsistencias.
+
+Analizar también qué sucede cuando un producto individual pasa a contener variantes, especialmente si ya tiene existencias o movimientos registrados. Conservar la integridad de la información y evitar pérdidas o duplicaciones.
+
+Esta sección requiere especial atención debido a los problemas actuales del sistema.
+
+6. Entradas, salidas y movimientos de inventario
+
+Garantizar el funcionamiento correcto de:
+
+- Entradas de productos individuales.
+- Entradas de variantes.
+- Salidas de productos individuales.
+- Salidas de variantes.
+- Registro de movimientos.
+- Historial de movimientos.
+- Ajustes manuales de stock.
+- Consulta de existencias.
+- Actualización automática del inventario.
+- Relación entre movimientos y operaciones financieras cuando corresponda.
+
+Cada movimiento debe afectar exclusivamente al producto, variante o combinación de inventario especial correspondiente.
+
+Las entradas deben aumentar las existencias y las salidas deben disminuirlas según las reglas del sistema.
+
+Los ajustes de stock deben modificar las existencias correctamente, conservando su trazabilidad según la lógica existente.
+
+Evitar movimientos duplicados, registros incompletos, actualizaciones incorrectas, pérdidas de información y diferencias entre el stock mostrado y el stock real registrado.
+
+Verificar que las diferentes secciones consulten y actualicen las existencias mediante una lógica consistente.
+
+7. Stock y existencias
+
+El stock debe mantenerse correctamente sincronizado en todas las secciones del sistema.
+
+Analizar cómo se calculan, almacenan, consultan y actualizan las existencias.
+
+Evitar que diferentes componentes mantengan valores contradictorios o realicen cálculos incompatibles sobre un mismo producto.
+
+Establecer una fuente de información confiable para las existencias, respetando la arquitectura del sistema.
+
+Garantizar que los movimientos, ventas, entradas, salidas y ajustes se reflejen correctamente en el inventario.
+
+Validar las cantidades y respetar las reglas existentes sobre disponibilidad de stock y operaciones permitidas.
+
+Prevenir descuentos duplicados, actualizaciones simultáneas incompatibles y modificaciones accidentales de existencias.
+
+8. Operaciones financieras
+
+Conservar y garantizar el funcionamiento de las modalidades financieras existentes, incluyendo:
+
+- Registro de ingresos.
+- Ingresos simples.
+- Ingresos especiales.
+- Registro de gastos.
+- Registro y administración de operaciones.
+- Historial de operaciones.
+- Cálculo de valores individuales.
+- Cálculo de valores totales.
+- Relación entre ingresos, ventas e inventario cuando corresponda.
+
+Analizar las diferencias entre cada modalidad y respetar su propósito original.
+
+No asumir que todos los ingresos deben generar movimientos de inventario ni que todas las operaciones financieras funcionan de la misma manera.
+
+Identificar correctamente cuándo una operación debe afectar las existencias y cuándo corresponde exclusivamente a un registro financiero.
+
+Mantener la coherencia entre los valores registrados, los productos vendidos, las cantidades y los movimientos correspondientes.
+
+9. Registro de operaciones tipo factura
+
+El registro de ingresos debe permitir agregar uno o varios productos a una misma operación mediante una dinámica similar a una factura.
+
+Funcionamiento esperado:
+
+1. Seleccionar el producto o variante que se desea agregar.
+2. Configurar la cantidad, precio y demás datos correspondientes.
+3. Presionar el botón (+) para agregar el elemento al listado de la operación.
+4. Seleccionar otro producto o variante.
+5. Presionar nuevamente el botón (+) para incorporarlo.
+6. Repetir el procedimiento según sea necesario.
+7. Visualizar los elementos agregados y sus valores correspondientes.
+8. Calcular automáticamente el valor total de la operación.
+9. Permitir revisar, modificar o retirar elementos antes de guardar.
+10. Guardar la operación completa.
+11. Actualizar las existencias correspondientes cuando aplique.
+12. Registrar correctamente los movimientos y datos financieros asociados.
+
+Agregar un elemento al listado provisional no debe generar una venta definitiva ni descontar permanentemente las existencias antes de guardar la operación.
+
+La operación debe guardarse de manera consistente, evitando que una parte quede registrada mientras otra falla.
+
+Si ocurre un error durante el guardado, se debe evitar que queden registros parciales, movimientos incompletos o descuentos de stock incorrectos.
+
+Prevenir también el registro duplicado de una operación por múltiples pulsaciones del botón de guardar o reintentos de una solicitud.
+
+10. Ventas individuales y ventas compuestas
+
+Conservar la clasificación correcta de las ventas.
+
+Una operación que contiene un solo producto o variante debe conservar su denominación habitual, tal como funcionaba anteriormente.
+
+Una operación que contiene dos o más productos o variantes diferentes debe denominarse venta compuesta.
+
+Ejemplos:
+
+- Venta de un producto: venta individual con su denominación habitual.
+- Venta de una variante: venta individual con su denominación habitual.
+- Venta de dos productos diferentes: venta compuesta.
+- Venta de dos variantes diferentes: venta compuesta.
+- Venta de un producto individual y una variante: venta compuesta.
+
+Como criterio funcional, vender varias unidades de un mismo producto o variante no debe convertir automáticamente la operación en una venta compuesta.
+
+La clasificación debe depender de los elementos diferentes que conforman la operación, no únicamente de la cantidad total de unidades.
+
+Garantizar que esta clasificación se refleje correctamente en el historial, los registros y las secciones correspondientes.
+
+11. Inventario especial
+
+Conservar todas las funcionalidades existentes relacionadas con el inventario especial.
+
+Analizar su estructura particular y respetar sus diferencias respecto al inventario convencional.
+
+Garantizar el funcionamiento de:
+
+- Registro de inventarios especiales.
+- Creación de nuevas referencias.
+- Edición y administración de referencias.
+- Registro de colores.
+- Gestión y edición de colores.
+- Incorporación de nuevos colores.
+- Registro de tallas.
+- Gestión y edición de tallas.
+- Administración de combinaciones de referencias, colores y tallas.
+- Consulta de stock.
+- Ajustes de existencias.
+- Entradas y salidas.
+- Registro de movimientos.
+- Relación con las operaciones correspondientes.
+
+Cada combinación de referencia, color y talla debe estar correctamente identificada y relacionada con sus propias existencias.
+
+Ejemplo conceptual:
+
+Una referencia puede tener diferentes colores, y cada color puede tener diferentes tallas con cantidades independientes.
+
+No confundir las existencias de una combinación con las de otra.
+
+Evitar combinaciones duplicadas o relaciones incorrectas entre referencias, colores y tallas.
+
+12. Gestión de colores y tallas
+
+Conservar las funcionalidades existentes para registrar, editar, administrar y agregar colores y tallas.
+
+El registro de colores debe mantener la posibilidad de utilizar:
+
+- Nombre del color.
+- Paleta o selector visual.
+- Código hexadecimal.
+- Representación visual correspondiente.
+
+Garantizar que los colores registrados puedan relacionarse correctamente con las referencias y sus existencias.
+
+Las tallas deben poder administrarse y relacionarse correctamente con las combinaciones correspondientes.
+
+Conservar el comportamiento existente de las tablas desplegables y la navegación horizontal mediante flechas cuando la cantidad de colores exceda el espacio disponible, en las secciones donde estas funcionalidades estén implementadas.
+
+No modificar su apariencia visual. Revisar únicamente su funcionamiento cuando sea necesario.
+
+13. Coherencia entre el código y SQL
+
+Esta es una de las prioridades principales del trabajo.
+
+Revisar integralmente la comunicación entre el código de la página web y la base de datos.
+
+Comprobar que exista coherencia entre:
+
+- Nombres de tablas.
+- Nombres de columnas.
+- Funciones.
+- Parámetros.
+- Tipos de datos.
+- Identificadores.
+- Relaciones.
+- Restricciones.
+- Consultas.
+- Validaciones.
+- Procedimientos.
+- Servicios.
+- Respuestas de la base de datos.
+- Manejo de errores.
+
+Identificar instrucciones antiguas que hayan dejado de ser compatibles después de actualizaciones anteriores.
+
+Revisar si existen diferentes funciones realizando una misma operación con criterios incompatibles.
+
+Centralizar y unificar la lógica cuando sea conveniente, procurando que todas las secciones utilicen mecanismos consistentes para realizar operaciones equivalentes.
+
+Diferenciar correctamente los códigos visibles de los productos de los identificadores internos utilizados por la base de datos.
+
+No utilizar indistintamente códigos comerciales, identificadores de productos padre, identificadores de variantes o identificadores de combinaciones de inventario especial.
+
+Cada operación debe reconocer claramente el tipo de elemento sobre el que está trabajando.
+
+Si es necesario modificar la estructura SQL, hacerlo mediante cambios controlados y compatibles con los datos existentes.
+
+No eliminar indiscriminadamente tablas, funciones, procedimientos, restricciones o instrucciones sin conocer previamente su propósito y sus dependencias.
+
+14. Integridad de las operaciones
+
+Las operaciones que involucren múltiples registros o actualizaciones deben ejecutarse de manera segura y consistente.
+
+Por ejemplo, una venta puede involucrar:
+
+- El registro de la operación.
+- Los elementos incluidos.
+- Los valores financieros.
+- Los movimientos de inventario.
+- La actualización de existencias.
+
+Estos procesos deben coordinarse correctamente.
+
+Cuando corresponda, utilizar transacciones de base de datos para garantizar que una operación se complete en su totalidad o se revierta si ocurre un error.
+
+Evitar situaciones como:
+
+- Ventas registradas sin descontar existencias.
+- Existencias descontadas sin registrar la venta.
+- Movimientos duplicados.
+- Operaciones financieras incompletas.
+- Variantes relacionadas con productos incorrectos.
+- Registros sin relaciones válidas.
+- Diferencias entre el inventario y el historial.
+- Guardados parciales.
+- Pérdidas de información por errores de ejecución.
+
+Revisar también el manejo de errores, las validaciones y las respuestas del sistema para facilitar la identificación de problemas reales.
+
+No ocultar errores mediante soluciones que únicamente permitan continuar la ejecución sin resolver la causa.
+
+15. Depuración y refactorización
+
+Identificar y corregir, cuando existan:
+
+- Código obsoleto.
+- Funciones duplicadas.
+- Instrucciones contradictorias.
+- Consultas SQL incompatibles.
+- Dependencias innecesarias.
+- Referencias incorrectas.
+- Validaciones insuficientes.
+- Errores de identificación.
+- Procesos redundantes.
+- Problemas de sincronización.
+- Inconsistencias en los datos.
+- Soluciones temporales acumuladas.
+- Problemas de comunicación entre componentes.
+
+No limitarse a corregir los síntomas de los errores.
+
+Investigar sus causas y revisar las funcionalidades relacionadas para evitar que el mismo problema vuelva a aparecer en otra sección.
+
+Procurar que el código resultante sea comprensible, organizado, reutilizable y fácil de mantener.
+
+Evitar agregar capas, dependencias o complejidad innecesaria.
+
+Utilizar las herramientas, tecnologías y convenciones apropiadas para la arquitectura real del proyecto.
+
+16. Conservación absoluta de la estética
+
+No realizar modificaciones estéticas.
+
+Este trabajo está enfocado exclusivamente en el funcionamiento, la lógica, la estructura y la estabilidad del sistema.
+
+Conservar:
+
+- Diseño visual.
+- Colores.
+- Tipografías.
+- Distribuciones.
+- Botones.
+- Iconos.
+- Tablas.
+- Ventanas.
+- Formularios.
+- Menús.
+- Animaciones.
+- Navegación.
+- Estilos.
+- Diseño adaptable.
+- Experiencia visual existente.
+
+No rediseñar secciones ni incorporar elementos visuales innecesarios.
+
+Se permite modificar la lógica interna de los componentes visuales cuando sea necesario para corregir su funcionamiento, siempre que se conserve su apariencia.
+
+Si una solución requiere inevitablemente un cambio visible, comunicarlo antes de realizarlo.
+
+17. Seguridad y conservación de la información
+
+Antes de realizar modificaciones estructurales, preparar y verificar una copia de seguridad del código y de la base de datos.
+
+Conservar toda la información existente, incluyendo:
+
+- Productos.
+- Variantes.
+- Referencias.
+- Colores.
+- Tallas.
+- Existencias.
+- Movimientos.
+- Ingresos.
+- Gastos.
+- Operaciones.
+- Historiales.
+- Configuraciones.
+- Relaciones y demás registros.
+
+No reiniciar la base de datos ni eliminar información para solucionar problemas de funcionamiento.
+
+No ejecutar operaciones destructivas sin una justificación técnica, una estrategia de recuperación y autorización previa.
+
+Cuando sea necesario modificar la estructura de la base de datos, preparar migraciones controladas y verificar su compatibilidad con la información existente.
+
+Utilizar un entorno de pruebas o una copia del sistema cuando sea posible.
+
+No exponer credenciales, contraseñas, claves API ni información sensible en los registros o documentos generados.
+
+18. Metodología de trabajo recomendada
+
+Etapa 1: Análisis integral
+
+Comprender completamente el proyecto antes de comenzar a modificarlo.
+
+Identificar su arquitectura, funcionalidades, dependencias, estructura SQL y flujos de operación.
+
+Reproducir los errores existentes, especialmente los relacionados con las entradas y movimientos de variantes.
+
+Etapa 2: Diagnóstico
+
+Identificar las causas reales de los errores.
+
+Distinguir los problemas confirmados mediante pruebas de las posibles causas que todavía requieren investigación.
+
+Documentar las incompatibilidades, duplicaciones y riesgos encontrados.
+
+Etapa 3: Planificación
+
+Establecer un plan de refactorización organizado por prioridades y dependencias.
+
+Determinar qué instrucciones deben conservarse, corregirse, unificarse, sustituirse o eliminarse.
+
+Presentar el diagnóstico y el plan antes de ejecutar modificaciones estructurales importantes.
+
+Esperar aprobación antes de realizar cambios destructivos o modificaciones que puedan afectar significativamente los datos y las funcionalidades.
+
+Etapa 4: Respaldo
+
+Preparar y verificar las copias de seguridad necesarias.
+
+Establecer una estrategia de recuperación en caso de que alguna modificación genere problemas.
+
+Etapa 5: Ejecución
+
+Realizar las modificaciones por etapas controladas.
+
+Comenzar por las causas estructurales y las dependencias que afecten al funcionamiento general.
+
+No realizar todos los cambios simultáneamente sin comprobar sus resultados.
+
+Etapa 6: Verificación
+
+Realizar pruebas después de cada modificación importante.
+
+Comprobar tanto la funcionalidad corregida como las funcionalidades relacionadas que podrían verse afectadas.
+
+Etapa 7: Validación integral
+
+Una vez completadas las modificaciones, realizar pruebas generales del sistema.
+
+Comprobar que las diferentes secciones funcionen correctamente de manera individual y conjunta.
+
+Etapa 8: Documentación
+
+Registrar los cambios realizados, las decisiones técnicas, las pruebas ejecutadas y las tareas pendientes.
+
+Mantener información suficiente para que otro modelo de inteligencia artificial o desarrollador pueda continuar el trabajo sin repetir todo el análisis.
+
+19. Pruebas funcionales esenciales
+
+Realizar pruebas reales de funcionamiento, incluyendo como mínimo:
+
+- Crear un producto individual.
+- Editar un producto.
+- Registrar una entrada de un producto individual.
+- Registrar una salida de un producto individual.
+- Ajustar su stock.
+- Crear un producto padre con variantes.
+- Crear y editar variantes.
+- Registrar entradas de variantes.
+- Registrar salidas de variantes.
+- Ajustar el stock de una variante.
+- Verificar que el producto padre no reciba movimientos individuales.
+- Comprobar que una variante no modifique las existencias de otra.
+- Registrar ingresos simples.
+- Registrar ingresos especiales.
+- Registrar gastos.
+- Registrar una venta de un solo producto.
+- Registrar una venta de una sola variante.
+- Registrar una venta de varias unidades del mismo elemento.
+- Registrar una venta compuesta.
+- Registrar una venta que combine productos y variantes.
+- Agregar, modificar y retirar elementos de una operación antes de guardarla.
+- Comprobar los cálculos individuales y totales.
+- Verificar la clasificación de las ventas.
+- Crear referencias de inventario especial.
+- Registrar y gestionar colores.
+- Registrar y gestionar tallas.
+- Crear combinaciones de referencias, colores y tallas.
+- Registrar movimientos de inventario especial.
+- Ajustar sus existencias.
+- Comprobar la sincronización del stock.
+- Verificar el historial de movimientos.
+- Comprobar el comportamiento ante datos inválidos.
+- Comprobar el comportamiento ante errores de guardado.
+- Verificar que no se generen registros duplicados.
+- Comprobar que los datos existentes se mantengan intactos.
+- Verificar que la estética permanezca sin modificaciones.
+
+Complementar estas pruebas con otras que resulten necesarias después de analizar el proyecto.
+
+No considerar una funcionalidad solucionada únicamente porque el código compila o porque no aparecen errores visibles.
+
+Verificar también los resultados reales en la base de datos y la coherencia de la información.
+
+Si alguna prueba no puede ejecutarse, documentar el motivo y dejarla identificada como pendiente. No afirmar que una funcionalidad está comprobada sin haberla probado.
+
+20. Continuidad del trabajo entre modelos de inteligencia artificial
+
+Este proyecto puede continuar desarrollándose mediante diferentes modelos de inteligencia artificial.
+
+Por esta razón, es importante mantener documentación actualizada y evitar que el conocimiento del proyecto dependa exclusivamente del contexto temporal de una conversación.
+
+Se recomienda crear o mantener los siguientes archivos, adaptándolos a la documentación existente:
+
+- CONTEXTO_PROYECTO.md: contexto general, objetivos y reglas del negocio.
+- FUNCIONALIDADES.md: descripción actualizada de las funcionalidades.
+- ARQUITECTURA.md: estructura técnica, componentes y relaciones.
+- DIAGNOSTICO.md: problemas identificados, causas confirmadas y riesgos.
+- PLAN_REFACTORIZACION.md: etapas, prioridades y modificaciones previstas.
+- PROGRESO.md: cambios realizados, pruebas y tareas pendientes.
+- AGENTS.md: instrucciones y recomendaciones para futuros modelos que trabajen en el proyecto.
+
+Evitar documentación redundante si ya existen archivos que cumplen estas funciones.
+
+Actualizar la documentación conforme avance el trabajo.
+
+Antes de finalizar una sesión, dejar registrado:
+
+- Qué se analizó.
+- Qué problemas se encontraron.
+- Qué causas fueron confirmadas.
+- Qué archivos fueron modificados.
+- Qué cambios SQL fueron realizados.
+- Qué decisiones técnicas se tomaron.
+- Qué pruebas fueron ejecutadas.
+- Qué resultados se obtuvieron.
+- Qué problemas siguen pendientes.
+- Cuál es el siguiente paso recomendado.
+
+El siguiente modelo debe poder continuar desde el último punto de trabajo, sin repetir innecesariamente investigaciones anteriores.
+
+21. Criterios para considerar terminado el trabajo
+
+El trabajo podrá considerarse completado cuando las funcionalidades principales hayan sido verificadas, los problemas identificados hayan sido corregidos y exista coherencia entre el código y la base de datos.
+
+Especialmente, deben funcionar correctamente las entradas, salidas y movimientos de productos con variantes, así como su relación con las existencias y las operaciones financieras.
+
+No deben existir inconsistencias conocidas que comprometan la integridad de los datos.
+
+La información existente debe conservarse.
+
+La apariencia visual debe permanecer intacta.
+
+El código y SQL deben mantener una estructura comprensible, compatible y organizada.
+
+Los cambios realizados deben estar documentados y las pruebas pendientes, si existen, deben quedar claramente identificadas.
+
+22. Nota final y criterio general
+
+Utiliza tu capacidad de análisis y tu conocimiento técnico para complementar todas estas instrucciones.
+
+No te limites exclusivamente a los puntos mencionados. Analiza el proyecto completo y comprende su funcionamiento real, ya que este documento puede omitir detalles, dependencias o funcionalidades que forman parte del sistema.
+
+No inventes funcionalidades innecesarias ni cambies la lógica del negocio sin una justificación.
+
+Si encuentras una mejor manera de organizar internamente el sistema, puedes proponerla y aplicarla dentro del alcance funcional autorizado, siempre que conserves los datos, las funcionalidades y la estética.
+
+Prioriza la calidad de las soluciones sobre la cantidad de código modificado.
+
+No quiero continuar acumulando parches temporales ni soluciones que corrijan un error y provoquen otro.
+
+Quiero que todas las partes del sistema se comuniquen correctamente, que los identificadores concuerden, que las funciones sean compatibles, que las operaciones sean confiables y que la estructura permita seguir desarrollando nuevas funcionalidades sin perjudicar las existentes.
+
+El objetivo final es dejar un sistema lo más limpio, estable, organizado, funcional y confiable posible.
+
+Comienza realizando el análisis integral del proyecto. Utiliza estas instrucciones como referencia, complementa su contenido con tu propia investigación y establece un diagnóstico y un plan de trabajo antes de comenzar las modificaciones estructurales.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { X, Plus, Minus } from 'lucide-react'
-import { getShirtReferenceStock, supabase } from '../lib/supabase'
+import { getShirtReferenceStock, supabase, type InvoiceLine } from '../lib/supabase'
 
 const modes = [
   { id: 'income', label: 'Ingreso', preview: 'Valor final calculado', submit: 'Guardar ingreso' },
@@ -24,22 +24,11 @@ type ProductWithVariants = {
   variants?: ProductVariant[]
 }
 
-type SaleItem = {
-  id: string
-  productId: string
-  variantId?: string | null
-  variantColor?: string | null
-  name: string
-  sku: string
-  quantity: number
-  price: number
-}
-
-type SaleItemRowProps = { item: SaleItem; formatAmount: (amount: number) => string; onRemove: (id: string) => void; onChangeQuantity: (id: string, delta: number) => void }
+type SaleItemRowProps = { item: InvoiceLine; formatAmount: (amount: number) => string; onRemove: (id: string) => void; onChangeQuantity: (id: string, delta: number) => void }
 
 function SaleItemRow({ item, formatAmount, onRemove, onChangeQuantity }: SaleItemRowProps) {
   return (
-    <tr key={item.id} className="sale-item-row">
+    <tr className="sale-item-row">
       <td className="product-cell">{item.name}{item.variantColor ? ` · ${item.variantColor}` : ''}</td>
       <td className="align-right">{item.sku}</td>
       <td className="align-right">{item.quantity}</td>
@@ -47,8 +36,8 @@ function SaleItemRow({ item, formatAmount, onRemove, onChangeQuantity }: SaleIte
       <td className="align-right subtotal-cell">{formatAmount(item.quantity * item.price)}</td>
       <td className="align-right">
         <div style={{ display: 'flex', gap: 4, justifyContent: 'center' }}>
-          <button type="button" className="icon-button" onClick={() => onChangeQuantity(item.id, -1)} aria-label="Restar cantidad"><Minus size={12} /></button>
-          <button type="button" className="icon-button danger" onClick={() => onRemove(item.id)} aria-label="Quitar producto de la venta"><X size={12} /></button>
+          <button type="button" className="icon-button" onClick={() => onChangeQuantity(item.productId, -1)} aria-label="Restar cantidad"><Minus size={12} /></button>
+          <button type="button" className="icon-button danger" onClick={() => onRemove(item.productId)} aria-label="Quitar producto de la venta"><X size={12} /></button>
         </div>
       </td>
     </tr>
@@ -71,7 +60,7 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
   const expense = mode.id === 'expense'
   const income = mode.id === 'income'
   const simpleIncome = mode.id === 'simpleIncome'
-  const canAddItems = income || simpleIncome
+  const catalogIncome = income || simpleIncome
   const [catalog, setCatalog] = useState<CatalogState>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [productId, setProductId] = useState('')
@@ -81,7 +70,7 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
   const [amount, setAmount] = useState('')
   const [submitError, setSubmitError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [saleItems, setSaleItems] = useState<SaleItem[]>([])
+  const [saleItems, setSaleItems] = useState<InvoiceLine[]>([])
   const [specialShirtItems, setSpecialShirtItems] = useState<{ id: string; variantId: string; quantity: number; amount: number }[]>([])
   const sortedProducts = products.slice().sort((a, b) => {
     const skuCmp = a.sku.localeCompare(b.sku, undefined, { numeric: true, sensitivity: 'base' })
@@ -102,21 +91,21 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
     return () => { cancelled = true }
   }, [loadAttempt, projectId, special])
 
-  const selectedProduct = products.find((item) => item.id === productId) ?? products[0]
+  const selectedProduct = products.find((item) => item.id === productId) ?? sortedProducts[0]
   const availableVariants = catalog?.data?.variants.filter((variant) => variant.stock > 0) ?? []
   const selectedVariant = availableVariants.find((variant) => variant.id === variantId)
-  const productVariant = selectedProduct.variants?.find((v) => v.id === selectedVariantId)
+  const productVariant = selectedProduct?.variants?.find((v) => v.id === selectedVariantId)
   const units = Number(quantity)
   const exceedsStock = !!selectedVariant && units > selectedVariant.stock
   const itemsTotal = saleItems.reduce((sum, item) => sum + item.quantity * item.price, 0)
-  const itemPrice = productVariant?.price ?? selectedProduct.price
+  const itemPrice = productVariant?.price ?? selectedProduct?.price ?? 0
   const amountValue = Number(amount)
   const specialTotal = specialShirtItems.reduce((sum, item) => sum + item.amount, 0)
   const finalAmount = income ? itemsTotal : simpleIncome ? amountValue || 0 : special ? specialTotal : units * itemPrice
   const accountField = <label>Cuenta<select name="account" defaultValue="Efectivo"><option>Efectivo</option><option>Nequi</option><option>Banco</option></select></label>
   const dateField = <label>Fecha<input name="date" type="date" defaultValue={defaultDate} required /></label>
-  const amountField = (label: string) => <label>{label}<input name="amount" type="number" min="0.01" step="0.01" required value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
-  const quantityField = (max?: number) => <label>Cantidad<input name="quantity" type="number" min="1" max={max} step="1" required value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
+  const amountField = (label: string, required = true) => <label>{label}<input name={required ? "amount" : undefined} type={required ? "number" : "text"} inputMode="decimal" min="0.01" step="0.01" required={required} value={amount} onChange={(event) => setAmount(event.target.value)} /></label>
+  const quantityField = () => <label>Cantidad<input type="text" inputMode="numeric" value={quantity} onChange={(event) => setQuantity(event.target.value)} /></label>
 
   const reloadCatalog = () => {
     setCatalog(null)
@@ -124,46 +113,41 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
   }
   const close = () => { if (!pending.current) onClose() }
 
+  const validUnits = Number.isInteger(units) && units > 0 && units <= 2147483647
+  const variantRequired = !!(selectedProduct?.hasVariants || selectedProduct?.variants?.length) && !productVariant
+  const actualProductId = productVariant?.id ?? selectedProduct?.id
+  const alreadyInInvoice = saleItems.some((item) => item.productId === actualProductId)
+  const addButtonDisabled = !actualProductId || variantRequired || alreadyInInvoice || !validUnits
+
   const addSaleItem = () => {
-    if (!selectedProduct) return
-    const qty = Math.max(1, units)
-    if (income && qty > ((selectedProduct as any).stock ?? Infinity)) return
-    // Si el producto tiene variantes, es obligatorio seleccionar una
-    if (selectedProduct.hasVariants && selectedProduct.variants && selectedProduct.variants.length > 0 && !productVariant) return
-
-    const variantIdToStore = productVariant?.id ?? null
-    const variantColorToStore = productVariant?.color ?? null
-    const itemSku = productVariant?.sku ?? selectedProduct.sku
-    const itemPrice = productVariant?.price ?? selectedProduct.price
-
-    const exists = saleItems.find((item) => item.productId === selectedProduct.id && item.variantId === variantIdToStore)
-    if (exists) {
-      setSaleItems(saleItems.map((item) => item.productId === selectedProduct.id && item.variantId === variantIdToStore ? { ...item, quantity: item.quantity + qty } : item))
-    } else {
-      setSaleItems([...saleItems, { id: `item-${Date.now()}`, productId: selectedProduct.id, variantId: variantIdToStore, variantColor: variantColorToStore, name: selectedProduct.name, sku: itemSku, quantity: qty, price: itemPrice }])
-    }
+    if (addButtonDisabled || !selectedProduct || !actualProductId) return
+    setSaleItems((current) => [...current, {
+      productId: actualProductId, variantColor: productVariant?.color ?? null,
+      name: selectedProduct.name, sku: productVariant?.sku ?? selectedProduct.sku, quantity: units, price: itemPrice,
+    }])
     setQuantity('1')
     setSelectedVariantId('')
   }
 
   const removeSaleItem = (id: string) => {
-    setSaleItems(saleItems.filter((item) => item.id !== id))
+    setSaleItems((current) => current.filter((item) => item.productId !== id))
   }
 
   const changeItemQuantity = (id: string, delta: number) => {
-    setSaleItems(saleItems.map((item) => {
-      if (item.id !== id) return item
-      const next = Math.max(1, item.quantity + delta)
-      return { ...item, quantity: next }
-    }))
+    setSaleItems((current) => current.map((item) => item.productId === id
+      ? { ...item, quantity: Math.min(2147483647, Math.max(1, item.quantity + delta)) }
+      : item))
   }
 
   const addShirtSaleItem = () => {
-    if (!selectedVariant) return
-    const qty = Math.max(1, units)
-    if (qty > selectedVariant.stock) return
+    if (!selectedVariant || !validUnits) return
+    const qty = units
+    if (qty + (specialShirtItems.find((item) => item.variantId === selectedVariant.id)?.quantity ?? 0) > selectedVariant.stock) {
+      setSubmitError(`Stock insuficiente. Disponible: ${selectedVariant.stock} unidades.`)
+      return
+    }
     const amt = Number(amount)
-    if (!amt || amt <= 0) return
+    if (!Number.isFinite(amt) || amt <= 0) return
 
     const exists = specialShirtItems.find((item) => item.variantId === selectedVariant.id)
     if (exists) {
@@ -175,7 +159,8 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
     }
     setQuantity('1')
     setAmount('')
-    setSelectedVariantId('')
+    setVariantId('')
+    setSubmitError('')
   }
 
   const removeShirtSaleItem = (id: string) => {
@@ -186,13 +171,14 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
     event.preventDefault()
     if (pending.current) return
     if (special && specialShirtItems.length === 0) { setSubmitError('Agrega al menos una camiseta al ingreso.'); return }
-    if (simpleIncome && (!amountValue || amountValue <= 0)) { setSubmitError('Ingresa un monto final válido.'); return }
+    if (catalogIncome && saleItems.length === 0) { setSubmitError('Agrega al menos un producto a la factura antes de guardar.'); return }
+    if (simpleIncome && (!Number.isFinite(amountValue) || amountValue <= 0)) { setSubmitError('Ingresa un monto final válido.'); return }
     const form = new FormData(event.currentTarget)
     pending.current = true
     setSaving(true)
     setSubmitError('')
     try {
-      if ((income || simpleIncome) && saleItems.length > 0) {
+      if (catalogIncome) {
         form.append('compoundItems', JSON.stringify(saleItems))
       }
       if (special && specialShirtItems.length > 0) {
@@ -211,12 +197,8 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
     }
   }
 
-  // Variables para mantener el JSX limpio y evitar expresiones complejas inline
   const hasProducts = products.length > 0
-  const isSameProductInList = saleItems.some((i) => i.productId === selectedProduct.id && (!selectedProduct.hasVariants || !selectedProduct.variants || selectedProduct.variants.length === 0 || saleItems.find((ii) => ii.productId === selectedProduct.id && ii.variantId === (selectedProduct.variants?.find((v) => v.id === selectedVariantId)?.id ?? null))))
-  const variantRequired = selectedProduct.hasVariants && selectedProduct.variants && selectedProduct.variants.length > 0 && !productVariant
-  const addButtonDisabled = !hasProducts || (!canAddItems && saleItems.length > 0) || (canAddItems && isSameProductInList) || variantRequired
-  const submitDisabled = saving || (!expense && (special ? specialShirtItems.length === 0 : (income || simpleIncome) ? saleItems.length === 0 : (!amountValue || amountValue <= 0 || !selectedProduct)))
+  const submitDisabled = saving || (special ? !specialShirtItems.length : catalogIncome && (!saleItems.length || (simpleIncome && amountValue <= 0)))
 
   return <div className="modal-backdrop transaction-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close() }}>
     <section className="modal transaction-modal" role="dialog" aria-modal="true" aria-labelledby="transaction-title" onKeyDown={(event) => { if (event.key === 'Escape') close() }}>
@@ -237,6 +219,8 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
               setSubmitError('')
               setCatalog(null)
               setSaleItems([])
+              setSpecialShirtItems([])
+              setVariantId('')
               setSelectedVariantId('')
             }}>{item.label}</button>)}
           </div>
@@ -266,9 +250,9 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
                       })}
                     </select>
                   </label>
-                  {quantityField(selectedVariant?.stock)}
-                  {amountField('Monto')}
-                  <button type="button" className="add-sale-item-button" onClick={addShirtSaleItem} disabled={!selectedVariant || exceedsStock || !amount || Number(amount) <= 0} aria-label="Agregar camiseta al ingreso"><Plus size={14} /></button>
+                  {quantityField()}
+                  {amountField('Monto', false)}
+                  <button type="button" className="add-sale-item-button" onClick={addShirtSaleItem} disabled={!selectedVariant || exceedsStock || !validUnits || !Number.isFinite(amountValue) || amountValue <= 0} aria-label="Agregar camiseta al ingreso"><Plus size={14} /></button>
                 </div>
                 {!supabase ? <p className="transaction-warning">El inventario especial requiere una conexión con Supabase.</p>
                   : !catalog ? <p role="status">Cargando inventario de camisetas…</p>
@@ -305,8 +289,8 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
                 {accountField}
               </> : <>
                 <div className="form-row">
-                  <label>Producto<select name="productId" required value={selectedProduct?.id ?? ''} onChange={(event) => { setProductId(event.target.value); setSelectedVariantId('') }} disabled={!hasProducts}>{sortedProducts.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · {formatAmount(product.price)}</option>)}</select></label>
-                  {selectedProduct.hasVariants && selectedProduct.variants && selectedProduct.variants.length > 0 && <>
+                  <label>Producto<select value={selectedProduct?.id ?? ''} onChange={(event) => { setProductId(event.target.value); setSelectedVariantId('') }} disabled={!hasProducts}>{sortedProducts.map((product) => <option value={product.id} key={product.id}>{product.name} · {product.sku} · {formatAmount(product.price)}</option>)}</select></label>
+                  {!!selectedProduct?.variants?.length && <>
                     <label>Variante
                       <select value={selectedVariantId} onChange={(event) => setSelectedVariantId(event.target.value)}>
                         <option value="">Selecciona una variante</option>
@@ -320,14 +304,14 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
                 {!hasProducts && <p className="transaction-warning">Primero agrega un producto en Inventario para registrar un ingreso.</p>}
                 {saleItems.length > 0 && <>
                   <div className="sale-items-list">
-                    <p className="sale-items-label">Productos de la venta ({saleItems.length})</p>
+                    <p className="sale-items-label">Factura · productos ({saleItems.length})</p>
                     <table className="sale-items-table">
                       <thead>
                         <tr><th>Producto</th><th className="align-right">SKU</th><th className="align-right">Cant.</th><th className="align-right">Precio unit.</th><th className="align-right">Subtotal</th><th className="align-right"></th></tr>
                       </thead>
                       <tbody>
                         {saleItems.map((item) => (
-                          <SaleItemRow key={item.id} item={item} formatAmount={formatAmount} onRemove={removeSaleItem} onChangeQuantity={changeItemQuantity} />
+                          <SaleItemRow key={item.productId} item={item} formatAmount={formatAmount} onRemove={removeSaleItem} onChangeQuantity={changeItemQuantity} />
                         ))}
                       </tbody>
                     </table>
@@ -335,7 +319,7 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
                       <span>Total de productos</span>
                       <strong>{formatAmount(itemsTotal)}</strong>
                     </div>
-                    {income && <p className="transaction-hint">Venta con {saleItems.length} producto{saleItems.length === 1 ? '' : 's'}. {saleItems.length >= 2 ? 'Se registrará como venta compuesta.' : ''}</p>}
+                    {income && <p className="transaction-hint">Factura con {saleItems.length} producto{saleItems.length === 1 ? '' : 's'}. {saleItems.length >= 2 ? 'Se registrará como venta compuesta.' : 'Se registrará como venta individual.'}</p>}
                     {simpleIncome && <p className="transaction-hint">Se registrarán {saleItems.length} producto{saleItems.length === 1 ? '' : 's'} con el monto final que escribas abajo.</p>}
                   </div>
                 </>}
@@ -346,7 +330,7 @@ export function TransactionModal({ projectId, products, defaultDate, formatAmoun
             <div className="transaction-preview" aria-live="polite">
               <span>{mode.preview}</span><strong className={expense ? 'amount-expense' : 'amount-income'}>{expense ? '-' : '+'}{formatAmount(finalAmount)}</strong>
               {mode.id === 'income' && saleItems.length > 0 && <small>{saleItems.map(i => i.quantity + '× ' + i.name + (i.variantColor ? ' (' + i.variantColor + ')' : '')).join(' + ')} · total calculado</small>}
-              {mode.id === 'income' && selectedProduct && saleItems.length === 0 && <small>{units} × {formatAmount(itemPrice)} por unidad · respeta el stock</small>}
+              {mode.id === 'income' && selectedProduct && saleItems.length === 0 && <small>Selecciona el producto o su variante y agrégalo a la factura con «+».</small>}
               {simpleIncome && saleItems.length > 0 && <small>{saleItems.map(i => i.quantity + '× ' + i.name + (i.variantColor ? ' (' + i.variantColor + ')' : '')).join(' + ')} · monto manual al guardar</small>}
               {simpleIncome && saleItems.length === 0 && <small>Selecciona productos y agrégalos con "+". El monto final se escribe manualmente.</small>}
               {mode.id === 'simpleIncome' && <small>El monto que escribas es el valor final; no se multiplica por la cantidad.</small>}

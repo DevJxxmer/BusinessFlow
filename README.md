@@ -33,7 +33,7 @@ La estructura inicial de Supabase está en `supabase/schema.sql` e incluye proye
 ## Preparación para producción
 
 1. Crear un proyecto en Supabase.
-2. Ejecutar `supabase/schema.sql` en el SQL Editor.
+2. En un proyecto vacío, ejecutar `supabase/schema.sql` en el SQL Editor y después las migraciones de camisetas de la ruta de instalación nueva indicada abajo. En un proyecto existente, seguir la ruta de actualización; no ejecutar el esquema completo de nuevo.
 3. Copiar `.env.example` como `.env.local`.
 4. Completar `VITE_SUPABASE_URL` y `VITE_SUPABASE_ANON_KEY` con los valores del proyecto.
 5. Probar crear una cuenta desde la interfaz y confirmar el correo si Supabase lo solicita.
@@ -41,11 +41,31 @@ La estructura inicial de Supabase está en `supabase/schema.sql` e incluye proye
 
 No incluir claves privadas ni el `service_role` en el frontend.
 
+### Orden de aplicación de SQL
+
+| Orden | Archivo en `supabase/migrations/` | Base nueva después de `schema.sql` | Base existente |
+| --- | --- | --- | --- |
+| 1 | `20261218_add_shirts_inventory.sql` | Aplicar | Solo si falta |
+| 2 | `20261218_products_unique_active_code.sql` | Ya incluido | Solo si falta |
+| 3 | `20261219_atomic_shirt_stock.sql` | Aplicar | Solo si falta |
+| 4 | `20261220_shirt_sizes_and_colors.sql` | Aplicar | Solo si falta |
+| 5 | `20261221_shirt_sale_transactions.sql` | Aplicar | Solo si falta |
+| 6 | `20261222_product_color_variants.sql` | Ya incluido | Solo si falta |
+| 7 | `20261223_compound_sales.sql` | Ya incluido | Solo si falta |
+| 8 | `20261224_compound_shirt_sales.sql` | Aplicar | Solo si falta |
+| 9 | `20261225_catalog_sale_invoices.sql` | Ya incluido | Aplicar antes de desplegar el frontend nuevo |
+
+Esta ruta utiliza el SQL Editor. Los dos archivos históricos del `20261218` son independientes, pero comparten versión para el CLI de Supabase. No se renombraron para no alterar historiales existentes; antes de usar `supabase db push`, hay que conciliar esas versiones con el historial remoto. No vuelvas a ejecutar migraciones antiguas sobre el esquema nuevo: pueden reemplazar funciones y políticas actualizadas.
+
+### Facturas y movimientos de catálogo
+
+En **Finanzas → Nueva operación**, agrega al menos una línea a la factura antes de guardar un **Ingreso** o **Ingreso simple**. Si el producto tiene variantes, la línea y la salida de stock usan el SKU de la variante seleccionada, no la referencia principal. Si no tiene variantes, se usa el SKU del propio producto. Una línea es una venta individual, aunque tenga varias unidades; dos o más SKU distintos forman una venta compuesta. **Ingreso simple** permite escribir el importe final sin cambiar las cantidades ni los subtotales de catálogo.
+
+Las facturas nuevas guardan sus líneas y salidas en una sola operación. Al eliminar una venta nueva, se revierten sus salidas vinculadas. No se reasignan salidas de facturas históricas si no existe un vínculo verificable.
+
 ### Inventario de camisetas e ingreso especial
 
-Después del esquema base, aplica las migraciones pendientes en orden: `20261218_add_shirts_inventory.sql`, `20261219_atomic_shirt_stock.sql`, `20261220_shirt_sizes_and_colors.sql` y `20261221_shirt_sale_transactions.sql`. Si el inventario especial ya funciona en tu proyecto, aplica solo las que falten. No vuelvas a ejecutar las migraciones ya aplicadas.
-
-En **Finanzas → Nueva operación → Ingreso especial** puedes seleccionar la referencia, talla y color, indicar la cantidad y registrar el importe total cobrado. La venta y la salida de stock se guardan juntas. Si eliminas la venta desde Finanzas, las unidades vuelven a la misma variante y queda una entrada de anulación en su historial. No se puede borrar una variante mientras tenga ventas asociadas. Esta función requiere Supabase; no usa el almacenamiento local.
+En **Finanzas → Nueva operación → Ingreso especial**, selecciona referencia, talla y color, indica cantidad e importe cobrado, y agrega la variante antes de guardar. Este flujo usa el inventario de camisetas: un lote guarda una operación por cada variante, no una factura compuesta del catálogo general. Al eliminar una venta, las unidades vuelven a la misma variante y queda una entrada de anulación en su historial. Requiere Supabase.
 
 ## Stack
 
